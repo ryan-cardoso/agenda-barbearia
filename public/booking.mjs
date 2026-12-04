@@ -1,9 +1,10 @@
 import {$,node,btn,api,message,fmtMoney,fmtTime,fmtDay,addDay,paymentNames} from './shared.mjs';
-let data, service, from, selectedDay, selectedTime, week, version=0, finished;
+let data, service, from, selectedDay, selectedTime, week, version=0, finished, submitting=false;
 function reminderUI(){
   const channel=data?.shop.reminder_channel;
   const allowed=channel==='email'||channel==='whatsapp';
   $('reminder-options').hidden=!allowed;
+  $('want-reminder').disabled=!allowed;
   $('reminder-label').textContent='Quero um lembrete 1 hora antes '+(channel==='email'?'por e-mail':'pelo WhatsApp');
   const show=allowed&&channel==='email'&&$('want-reminder').checked;
   $('email-field').hidden=!show;
@@ -14,6 +15,7 @@ $('want-reminder').onchange=reminderUI;
 const longDay = d=>fmtDay(d,{weekday:'long',day:'numeric',month:'long'});
 const setPressed=(b,val)=>b.setAttribute('aria-pressed',String(val));
 function chooseTime(n){
+  if(submitting)return;
   selectedTime=n; renderSlots(); $('details').hidden=false;
   $('chosen').textContent=service.name+' · '+longDay(selectedDay)+' às '+fmtTime(n)+' · '+fmtMoney(service.cents);
   message($('form-error'),'');
@@ -49,7 +51,7 @@ async function loadWeek(preferredDay){
     $('prev').disabled=from<=data.today;
     $('next').disabled=addDay(from,7)>w.max;
     for(const d of w.days){
-      const b=btn('','day',()=>selectDay(d.day)); b.dataset.day=d.day;
+      const b=btn('','day',()=>{if(!submitting)selectDay(d.day)}); b.dataset.day=d.day;
       b.setAttribute('aria-label',longDay(d.day)+(d.slots.length?'':' · sem horários'));
       b.append(node('small','',fmtDay(d.day,{weekday:'short'}).replace('.','')),node('span','',String(Number(d.day.slice(-2)))));
       $('days').append(b);
@@ -61,6 +63,8 @@ async function loadWeek(preferredDay){
   }
 }
 function changeService(s){
+  if(submitting)return;
+  message($('error'),'');
   service=s; from=data.today;
   for(const b of $('services').querySelectorAll('button'))setPressed(b,Number(b.dataset.id)===s.id);
   $('calendar').hidden=false;
@@ -83,25 +87,27 @@ function confirmation(b){
   $('success').scrollIntoView({block:'start'});
   $('success').tabIndex=-1; $('success').focus({preventScroll:true});
 }
-$('prev').onclick=()=>{const d=addDay(from,-7);from=d<data.today?data.today:d;loadWeek()};
-$('next').onclick=()=>{from=addDay(from,7);loadWeek()};
+$('prev').onclick=()=>{if(submitting)return;const d=addDay(from,-7);from=d<data.today?data.today:d;loadWeek()};
+$('next').onclick=()=>{if(submitting)return;from=addDay(from,7);loadWeek()};
 $('book-form').addEventListener('submit',async e=>{
   e.preventDefault();
-  if(selectedTime===undefined)return;
+  if(submitting||selectedTime===undefined)return;
   const submit=e.submitter||e.currentTarget.querySelector('[type=submit]'), f=new FormData(e.currentTarget);
   if(submit?.disabled)return;
+  const form=e.currentTarget,choice={id:service.id,from,day:selectedDay},channel=data.shop.reminder_channel;
+  submitting=true;form.setAttribute('aria-busy','true');
   if(submit)submit.disabled=true; message($('form-error'),'');
   try{
     confirmation(await api('/api/book',{serviceId:service.id,day:selectedDay,start:selectedTime,
       name:f.get('name'),phone:f.get('phone'),payment:f.get('payment'),quoteCents:service.cents,quoteMinutes:service.minutes,
-      reminder:f.has('wantReminder')?{channel:data.shop.reminder_channel,consent:true,email:f.get('reminderEmail')}:null}));
+      reminder:(channel==='email'||channel==='whatsapp')&&f.has('wantReminder')?{channel,consent:true,email:f.get('reminderEmail')}:null}));
   }catch(err){
     if(err.status===409){
-      await loadCatalog({id:service.id,from,day:selectedDay,notice:err.message});
+      await loadCatalog({...choice,notice:err.message});
       if(!$('error').hidden)$('error').scrollIntoView({block:'center'});
     }
     else message($('form-error'),err.message,true);
-  }finally{if(submit)submit.disabled=false}
+  }finally{submitting=false;form.setAttribute('aria-busy','false');if(submit)submit.disabled=false}
 });
 function icsText(s){return String(s||'').replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/[,;]/g,m=>'\\'+m)}
 function icsUtc(dt){return dt.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'')}
@@ -133,6 +139,7 @@ async function loadCatalog(recovery){
   try{
     const payload=await api('/api/public');
     if(v!==version)return;
+    if(data?.shop.reminder_channel!==payload.shop.reminder_channel)$('want-reminder').checked=false;
     data=payload;
     reminderUI();
     $('shop-name').textContent=data.shop.name;
@@ -141,7 +148,7 @@ async function loadCatalog(recovery){
     $('services').replaceChildren();
     if(!data.services.length)$('services').append(node('p','muted','Nenhum serviço disponível no momento.'));
     for(const s of data.services){
-      const b=btn('','service',()=>{message($('error'),'');changeService(s)});
+      const b=btn('','service',()=>changeService(s));
       b.dataset.id=s.id;setPressed(b,s.id===recovery?.id);
       const left=node('div');left.append(node('strong','',s.name),node('small','',s.minutes+' min'));
       b.append(left,node('span','price',fmtMoney(s.cents))); $('services').append(b);

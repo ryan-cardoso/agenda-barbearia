@@ -11,7 +11,7 @@ async function start(t,fetcher){
   const el=id=>{if(!ids.has(id))ids.set(id,create());return ids.get(id)};
   const originals={document:globalThis.document,FormData:globalThis.FormData};
   globalThis.document={getElementById:el,createElement:create};
-  globalThis.FormData=class{get(){return ''}has(){return false}};
+  globalThis.FormData=class{get(){return ''}has(k){return k==='wantReminder'&&el('want-reminder').checked}};
   t.after(()=>Object.assign(globalThis,originals));
   t.mock.method(globalThis,'fetch',fetcher);
   await import('../public/booking.mjs?cenario='+t.name);
@@ -33,7 +33,7 @@ test('recarrega os preços após uma reserva recusada por mudança de preço',as
   });
   el('services').children[0].events.click(); await tick();
   el('slots').children[0].events.click();
-  await el('book-form').events.submit({preventDefault(){},submitter:{},currentTarget:{}});
+  await el('book-form').events.submit({preventDefault(){},submitter:{},currentTarget:el('book-form')});
   assert.equal(submitted.quoteCents,3500);
   assert.equal(catalogs,2);
   assert.equal(el('details').hidden,true,'novo preço precisa de confirmação explícita');
@@ -54,4 +54,38 @@ test('falha ao abrir a agenda oferece tentar de novo sem atualizar a página',as
   assert.equal(requests,2);
   assert.equal(el('error').hidden,true);
   assert.equal(el('services').children[0].children[0].children[0].textContent,'Corte adulto');
+});
+
+test('bloqueia troca de serviço e segunda confirmação enquanto aguarda o primeiro envio', async t=>{
+ let complete,posts=0;
+ const el=await start(t,async (url,opts)=>{
+  if(url==='/api/public')return Response.json({today:day,shop:{name:'Teste',reminder_channel:'none'},services:[{id:1,name:'Corte',cents:3500,minutes:60},{id:2,name:'Barba',cents:1800,minutes:30}]});
+  if(url.startsWith('/api/slots'))return slots();
+  if(url==='/api/book'){posts++;return new Promise(done=>{complete=done})}
+  assert.fail(url);
+ });
+ const {submit}=el('book-form').events;
+ const submitForm=()=>submit({preventDefault(){},currentTarget:el('book-form'),submitter:{}});
+ el('services').children[0].events.click();await tick();el('slots').children[0].events.click();
+ const first=submitForm();await tick();
+ el('services').children[1].events.click();
+ assert.equal(el('details').hidden,false);assert.match(el('chosen').textContent,/Corte/);
+ await submitForm();assert.equal(posts,1);
+ complete(Response.json({error:'Horário ocupado.'},{status:409}));await first;
+});
+
+test('consentimento para e-mail não é reaproveitado após mudar para WhatsApp',async t=>{
+ let catalogs=0;const sent=[];
+ const el=await start(t,async (url,opts)=>{
+  if(url==='/api/public')return Response.json({today:day,shop:{name:'Teste',reminder_channel:++catalogs===1?'email':'whatsapp'},services:[{id:1,name:'Corte',cents:3500,minutes:60}]});
+  if(url.startsWith('/api/slots'))return slots();
+  if(url==='/api/book'){sent.push(JSON.parse(opts.body));return Response.json({error:'Escolha de novo.'},{status:409})}
+  assert.fail(url);
+ });
+ const submit=()=>el('book-form').events.submit({preventDefault(){},currentTarget:el('book-form'),submitter:{}});
+ el('services').children[0].events.click();await tick();el('slots').children[0].events.click();
+ el('want-reminder').checked=true;await submit();
+ assert.equal(el('want-reminder').checked,false);
+ el('slots').children[0].events.click();await submit();
+ assert.equal(sent[0].reminder.channel,'email');assert.equal(sent[1].reminder,null);
 });

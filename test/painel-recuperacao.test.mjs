@@ -51,3 +51,21 @@ test('painel não pede novo envio quando o encaixe foi salvo e só a atualizaç�
   assert.equal(form.resetCount,1);
   assert.equal(refreshes,2);
 });
+
+test('sessão expirada fecha a remarcação e orienta como entrar novamente',async t=>{
+ const ids=new Map(),el=id=>{
+  if(!ids.has(id))ids.set(id,{hidden:true,open:false,textContent:'',value:'2026-12-07',events:{},classList:{toggle(){}},
+   addEventListener(k,v){this.events[k]=v},close(){this.open=false},replaceChildren(){},append(){}});
+  return ids.get(id);
+ };
+ t.mock.method(globalThis,'setInterval',()=>0);
+ t.mock.method(globalThis,'fetch',async url=>url==='/api/admin/session'?Response.json({signedIn:false}):Response.json({error:'Sessão expirada.'},{status:401}));
+ const previous={document:globalThis.document,FormData:globalThis.FormData};
+ globalThis.document={getElementById:el,createElement:el};globalThis.FormData=class{get(k){return k==='day'?'2026-12-07':'10:00'}};
+ t.after(()=>Object.assign(globalThis,previous));
+ await import('../public/admin.mjs?expired');
+ el('login').hidden=true;el('dashboard').hidden=false;el('move-dialog').open=true;
+ await el('move-form').events.submit({preventDefault(){},currentTarget:el('move-form'),submitter:{}});
+ assert.equal(el('move-dialog').open,false);assert.equal(el('login').hidden,false);
+ assert.match(el('admin-message').textContent,/Entre novamente/);
+});

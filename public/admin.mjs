@@ -4,6 +4,7 @@ const notify=(s,isErr=false)=>message($('admin-message'),s,isErr);
 let snapshot, revision=0, moveId, moveVersion, needsSettingsRefresh=false, refreshWarning=false;
 const value=(f,k)=>f.elements.namedItem(k);
 function loginView(show){
+  if(show&&$('move-dialog').open)$('move-dialog').close();
   $('login').hidden=!show; $('dashboard').hidden=show;
 }
 function doForm(id,cb,error=notify){
@@ -11,7 +12,7 @@ function doForm(id,cb,error=notify){
     e.preventDefault(); const form=e.currentTarget, submit=e.submitter||form.querySelector('[type=submit]');
     if(submit)submit.disabled=true;
     try{await cb(form,new FormData(form))}
-    catch(e){if(e.status===401&&id!=='login-form')loginView(true);error(e.message,true)}
+    catch(e){if(e.status===401&&id!=='login-form'){loginView(true);notify('A sessão terminou. Entre novamente para continuar.',true)}else error(e.message,true)}
     finally{if(submit)submit.disabled=false}
   });
 }
