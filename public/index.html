@@ -1,0 +1,30 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111d18"><meta name="description" content="Escolha seu serviço e agende um horário disponível.">
+<title>Agenda da Barbearia</title><link rel="stylesheet" href="/styles.css"><script type="module" src="/booking.mjs"></script></head>
+<body><header class="top"><div class="topwrap"><a class="brand" href="/"><span class="brand-icon" aria-hidden="true">✂</span><span>AGENDA DA BARBEARIA</span></a><a class="toplink" href="/painel">Painel do barbeiro <span aria-hidden="true">↗</span></a></div></header>
+<main class="shell"><section class="hero"><p class="eyebrow"><span></span> RESERVA ONLINE</p><h1 id="shop-name">Sua barbearia.</h1><p id="shop-address" class="muted"></p><p>Seu próximo corte, sem espera. Escolha um serviço e reserve um horário livre.</p></section>
+<div id="error" role="alert" hidden class="notice error"></div>
+<noscript><p class="notice error">Ative o JavaScript para consultar a agenda e reservar.</p></noscript>
+<section id="flow" class="stack" aria-label="Agendamento">
+<article class="card"><div class="cardheading"><span class="step">01</span><div><h2>Escolha o serviço</h2><p>Veja o preço e o tempo de cada atendimento.</p></div></div><div id="services" class="service-grid" role="group" aria-label="Serviços"><p class="muted">Carregando serviços…</p></div></article>
+<article class="card" id="calendar" hidden><div class="cardheading"><span class="step">02</span><div><h2>Escolha um horário</h2><p>Mostramos somente os horários livres.</p></div></div>
+<div class="weeknav"><button class="iconbtn" type="button" id="prev" aria-label="Semana anterior">‹</button><strong id="week-label"></strong><button class="iconbtn" type="button" id="next" aria-label="Próxima semana">›</button></div>
+<div id="days" class="days" role="group" aria-label="Dias"></div><div id="slots" class="slots" role="group" aria-label="Horários" aria-live="polite"></div></article>
+<article class="card" id="details" hidden><div class="cardheading"><span class="step">03</span><div><h2>Confirme a reserva</h2><p id="chosen"></p></div></div>
+<form id="book-form" class="stack">
+<div class="fields"><label>Seu nome<input name="name" placeholder="Ex.: João" required maxlength="80" autocomplete="name"></label><label>Seu telefone com DDD<input type="tel" name="phone" autocomplete="tel" inputmode="tel" required maxlength="22" placeholder="(73) 99999-9999"></label></div>
+<label>Forma de pagamento<select name="payment" required><option value="">Selecione</option><option value="pix">Pix</option><option value="cash">Dinheiro</option><option value="card">Cartão</option><option value="pending">A combinar</option></select></label>
+<div class="reminder-box" id="reminder-options" hidden>
+<label class="check"><input type="checkbox" name="wantReminder" id="want-reminder"><span id="reminder-label">Quero um lembrete 1 hora antes</span></label>
+<label id="email-field" hidden>Seu e-mail<input name="reminderEmail" id="reminder-email" type="email" autocomplete="email" maxlength="160" disabled></label>
+<p class="helper">Opcional. O contato será usado para o lembrete desta reserva.</p></div>
+<p class="helper">O pagamento é feito com o barbeiro. O site não cobra nada.</p>
+<p class="helper">Seu nome e telefone só ficam disponíveis para a barbearia, para administrar o agendamento.</p>
+<p id="form-error" role="alert" class="notice error" hidden></p><button class="primary" type="submit">Confirmar horário</button>
+</form></article>
+</section>
+<section class="card success" id="success" hidden aria-live="polite"><div class="success-mark" aria-hidden="true">✓</div><p class="eyebrow">RESERVA CONFIRMADA</p><h2>Seu corte está marcado.</h2><p id="summary"></p><p class="helper">O horário já aparece na agenda do barbeiro. Enviar a mensagem é opcional.</p>
+<p class="notice" id="reminder-status" hidden></p>
+<div class="actions"><a id="wa" class="primary" rel="noopener noreferrer" target="_blank" hidden>Enviar resumo ao barbeiro</a><button class="secondary" id="ics" type="button">Adicionar à agenda do celular</button></div>
+<p class="helper">O arquivo inclui um alerta de 1 hora. O lembrete depende do seu calendário e das permissões do celular. Se remarcar, atualize o evento salvo.</p><a href="/" class="textlink">Fazer outra reserva</a></section>
+<footer>Agendamento online · Horário local da Bahia</footer></main></body></html>

@@ -1,0 +1,16 @@
+{
+  "name": "agenda-barbearia",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node local/server.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:cloudflare": "node test/cloudflare-check.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.170.0"
+  }
+}

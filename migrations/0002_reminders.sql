@@ -1,0 +1,11 @@
+ALTER TABLE shop ADD COLUMN reminder_channel TEXT NOT NULL DEFAULT 'none' CHECK (reminder_channel IN ('none','email','whatsapp'));
+ALTER TABLE bookings ADD COLUMN reminder_channel TEXT NOT NULL DEFAULT 'none' CHECK (reminder_channel IN ('none','email','whatsapp'));
+ALTER TABLE bookings ADD COLUMN reminder_email TEXT;
+ALTER TABLE bookings ADD COLUMN reminder_at INTEGER;
+ALTER TABLE bookings ADD COLUMN reminder_state TEXT NOT NULL DEFAULT 'none' CHECK (reminder_state IN ('none','pending','sending','sent','failed','skipped','cancelled'));
+ALTER TABLE bookings ADD COLUMN reminder_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE bookings ADD COLUMN reminder_claimed_at INTEGER;
+ALTER TABLE bookings ADD COLUMN reminder_sent_at INTEGER;
+ALTER TABLE bookings ADD COLUMN reminder_consent_at INTEGER;
+CREATE INDEX bookings_reminder_due ON bookings(reminder_channel,reminder_at) WHERE reminder_state='pending' AND status='active';
+CREATE INDEX bookings_reminder_claimed ON bookings(reminder_claimed_at) WHERE reminder_state='sending';

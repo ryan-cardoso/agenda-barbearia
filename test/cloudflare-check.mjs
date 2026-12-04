@@ -1,0 +1,55 @@
+// Testa o Worker com o emulador oficial (Miniflare, incluído pelo Wrangler).
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {Miniflare,convertV4MiniflareOptions,Log,LogLevel} from 'miniflare';
+import {processReminders,bookingTime} from '../src/reminders.mjs';
+import {today,addDays,weekday} from '../src/time.mjs';
+const key='piloto-local-chave-de-teste-2026';
+const emailCfg={REMINDER_EMAIL_URL:'https://script.google.com/macros/s/FICTICIO/exec',REMINDER_EMAIL_SECRET:'segredo-ficticio-estavel-de-teste'};
+const id='00000000-0000-0000-0000-000000000002';
+// Evita baixar metadados remotos de Request.cf: este ensaio é local.
+const mf=new Miniflare(convertV4MiniflareOptions({cf:false,log:new Log(LogLevel.DEBUG),workers:[{name:'agenda-barbearia',
+  modulesRoot:fileURLToPath(new URL('../src/',import.meta.url)),
+  modules:['worker.mjs','time.mjs','reminders.mjs'].map(name=>({type:'ESModule',path:fileURLToPath(new URL('../src/'+name,import.meta.url))})),
+  compatibilityDate:'2026-12-02',bindings:{ADMIN_KEY:key,...emailCfg},d1Databases:{DB:id},
+  assets:{directory:fileURLToPath(new URL('../public',import.meta.url)),binding:'ASSETS',run_worker_first:true,assetConfig:{html_handling:'none'}}
+}]}));
+try{
+  const db=await mf.getD1Database('DB');
+  for(const m of ['0001_initial.sql','0002_reminders.sql']){
+    const sql=readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8');
+    for(const statement of sql.trim().split(/;\s*\n(?=CREATE|INSERT|ALTER)/i))await db.prepare(statement).run();
+  }
+  const target=await mf.getWorker('agenda-barbearia');
+  const origin='http://localhost';
+  const post=(p,v,cookie)=>target.fetch(origin+p,{method:'POST',
+    headers:{origin,'content-type':'application/json',...(cookie?{cookie}:{})},body:JSON.stringify(v)});
+  const home=await target.fetch(origin+'/');
+  const html=await home.text();assert.equal(home.status,200,html);assert.match(html,/Escolha o serviço/);
+  const adminPage=await target.fetch(origin+'/painel');
+  assert.equal(adminPage.status,200);assert.match(await adminPage.text(),/Painel do barbeiro/);
+  const a=await target.fetch(origin+'/api/public');
+  assert.equal(a.status,200);
+  assert.equal((await a.json()).services.length,2);
+  let day=addDays(today().day,1); if(weekday(day)===0)day=addDays(day,1);
+  const sample={serviceId:1,day,start:600,name:'João Teste',phone:'73000000000',payment:'pix'};
+  const rs=await Promise.all([post('/api/book',sample),post('/api/book',{...sample,start:630})]);
+  assert.deepEqual(rs.map(r=>r.status).sort(),[201,409]);
+  const winner=await rs.find(r=>r.status===201).json();
+  const ad=await post('/api/admin/login',{key});
+  assert.equal(ad.status,200);
+  const c=ad.headers.get('set-cookie').split(';')[0];
+  const state=await (await target.fetch(origin+'/api/admin/data?day='+day,{headers:{cookie:c}})).json();
+  assert.equal(state.bookings.length,1);assert.equal(state.receivable,3500);assert.equal(state.received,0);
+  assert.equal((await post('/api/admin/cancel',{id:winner.id},c)).status,200);
+  assert.equal((await post('/api/admin/reminders',{channel:'email'},c)).status,200);
+  const rb=await post('/api/book',{...sample,reminder:{channel:'email',consent:true,email:'demo@example.test'}});
+  assert.equal(rb.status,201);assert.equal((await rb.json()).reminder.state,'pending');
+  let number=0;
+  const send=async()=>{number++;return Response.json({ok:true})};
+  const now=bookingTime(day,600)-3600_000;
+  const rem=await Promise.all([processReminders({DB:db,...emailCfg},{now,send}),processReminders({DB:db,...emailCfg},{now,send})]);
+  assert.equal(rem[0].sent+rem[1].sent,1);assert.equal(number,1);
+  console.log('Worker + D1 no Miniflare: migrações, disputa, painel, liberação e lembrete único aprovados.');
+}finally{await mf.dispose()}

@@ -1,0 +1,40 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#111d18">
+<title>Painel do barbeiro</title><link rel="stylesheet" href="/styles.css"><script type="module" src="/admin.mjs"></script></head>
+<body><header class="top"><div class="topwrap"><a class="brand" href="/"><span class="brand-icon" aria-hidden="true">✂</span><span>AGENDA DA BARBEARIA</span></a><a class="toplink" href="/">Ver página do cliente <span aria-hidden="true">↗</span></a></div></header>
+<main class="shell"><section class="hero"><p class="eyebrow"><span></span> ÁREA PRIVADA</p><h1>Painel do barbeiro.</h1><p>Acompanhe a agenda, edite seus serviços e registre o que recebeu.</p></section>
+<div id="admin-message" class="notice" role="status" hidden></div>
+<article id="login" class="card" hidden><div class="cardheading"><span class="step">✦</span><div><h2>Entrar no painel</h2><p>Use a chave de acesso da sua barbearia.</p></div></div>
+<form id="login-form" class="stack"><label>Chave de acesso<input name="key" type="password" required autocomplete="current-password" maxlength="256"></label><button class="primary" type="submit">Entrar</button></form></article>
+<div id="dashboard" class="stack" hidden>
+<div class="toolbar"><span id="shop-title"></span><button id="logout" type="button" class="secondary small">Sair</button></div>
+<section class="card"><div class="cardheading"><span class="step">01</span><div><h2>Agenda do dia</h2><p>Reservas do site e encaixes no mesmo lugar.</p></div></div>
+<div class="datebar"><button type="button" class="iconbtn" id="day-prev" aria-label="Dia anterior">‹</button><label for="day">Dia <input type="date" id="day"></label><button type="button" class="iconbtn" id="day-next" aria-label="Dia seguinte">›</button><button type="button" class="secondary small" id="refresh">Atualizar agenda</button></div>
+<div class="metrics"><div><span>Recebido</span><strong id="received">R$ 0,00</strong></div><div><span>A receber</span><strong id="receivable">R$ 0,00</strong></div></div>
+<ul id="bookings" class="agenda"></ul>
+</section>
+<details class="card"><summary>Adicionar encaixe ou bloquear horário</summary>
+<div class="setup-grid">
+<form id="manual" class="stack inlineform"><h3>Encaixe</h3><label>Nome<input name="name" required maxlength="80"></label><label>Telefone (opcional)<input name="phone" type="tel" maxlength="22"></label>
+<div class="fields"><label>Serviço<select id="manual-service" name="service" required></select></label><label>Hora<input type="time" name="time" required></label></div>
+<label>Forma de pagamento<select name="payment"><option value="pending">A combinar</option><option value="pix">Pix</option><option value="cash">Dinheiro</option><option value="card">Cartão</option></select></label><button class="primary small" type="submit">Adicionar à agenda</button></form>
+<form id="block" class="stack inlineform"><h3>Bloqueio</h3><label>Motivo<input name="name" placeholder="Ex.: compromisso" maxlength="70"></label>
+<div class="fields"><label>Início<input type="time" name="start" required></label><label>Fim<input type="time" name="end" required></label></div><button class="secondary small" type="submit">Bloquear período</button></form>
+</div></details>
+<details class="card"><summary>Barbearia e WhatsApp</summary>
+<form id="shop-form" class="stack inlineform"><label>Nome da barbearia<input name="name" maxlength="80" required></label><label>Localização ou endereço<input name="address" maxlength="160"></label><label>WhatsApp comercial (55 + DDD + número)<input name="whatsapp" type="tel" maxlength="22" placeholder="55…"></label>
+<button class="primary small" type="submit">Salvar dados</button></form>
+<div class="stack inlineform"><p class="helper">Use este link para receber reservas. Configure a saudação no WhatsApp Business se quiser.</p><input id="share-url" type="url" aria-label="Link da agenda" readonly>
+<div class="actions"><button id="copy-link" class="secondary small" type="button">Copiar link</button><button id="copy-greeting" class="secondary small" type="button">Copiar mensagem de saudação</button></div><textarea id="greeting" aria-label="Mensagem de saudação" rows="3" readonly></textarea>
+<a class="textlink" rel="noopener noreferrer" target="_blank" href="https://faq.whatsapp.com/501866148528310/?locale=pt_BR">Como colar a saudação no WhatsApp Business ↗</a></div></details>
+<details class="card"><summary>Lembretes automáticos</summary>
+<form id="reminders-form" class="stack inlineform"><label>Canal para lembrar o cliente<select id="reminder-channel" name="channel">
+<option value="none">Desativado (calendário continua disponível)</option><option value="email">E-mail</option><option value="whatsapp">WhatsApp Business oficial</option></select></label>
+<p id="reminders-config" class="helper"></p><p class="helper">Envia perto de 1 hora antes, apenas para quem aceitou. O lembrete segue a remarcação e deixa de ser enviado se a reserva for cancelada antes do envio.</p>
+<button class="primary small" type="submit">Salvar lembretes</button>
+<a class="textlink" href="https://developers.facebook.com/documentation/business-messaging/whatsapp/overview/" target="_blank" rel="noopener noreferrer">Abrir guia oficial do WhatsApp ↗</a></form>
+</details>
+<details class="card"><summary>Serviços, duração e preços</summary><div id="admin-services" class="stack inlineform"></div></details>
+<details class="card"><summary>Expediente e pausas</summary><p class="helper inlineform">Desative dias sem atendimento. Deixe os dois campos de pausa vazios se não houver pausa.</p><form id="hours" class="stack inlineform"><div id="hour-fields"></div><button class="primary small" type="submit">Salvar expediente</button></form></details>
+</div>
+<dialog id="move-dialog"><form id="move-form" class="stack"><h2>Remarcar reserva</h2><p id="move-description" class="helper"></p><label>Nova data<input required type="date" name="day"></label><label>Nova hora<input required type="time" name="time"></label><p class="notice error" id="move-error" hidden role="alert"></p><div class="actions"><button class="primary small" type="submit">Salvar novo horário</button><button id="move-close" class="secondary small" type="button">Voltar</button></div></form></dialog>
+<footer>Agendamento online · Horário local da Bahia</footer></main></body></html>
