@@ -122,3 +122,15 @@ test('adaptador Google valida assinatura, recusa repetição e respeita a cota',
   assert.equal(request(1),true);assert.equal(request(1),true);assert.equal(sent.length,1);
   assert.equal(request(2),false);assert.equal(sent.length,1);
 });
+
+test('canal mudou: pede atualização sem gravar reserva nem reaproveitar consentimento',async t=>{
+ const x=await setup(t);
+ assert.equal((await x.mode('email')).status,200);
+ assert.equal((await x.mode('whatsapp')).status,200);
+ const stale=await x.book(x.reminder);
+ assert.equal(stale.status,409);assert.match((await stale.json()).error,/canal de lembrete mudou/);
+ assert.equal(x.app.env.DB.sql.prepare("SELECT COUNT(*) AS n FROM bookings").get().n,0);
+ assert.equal((await x.book({channel:'whatsapp',consent:false})).status,400);
+ assert.equal((await x.book({channel:'whatsapp',consent:true})).status,201);
+ assert.equal(x.sent.length,0);
+});

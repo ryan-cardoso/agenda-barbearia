@@ -4,7 +4,7 @@ const day='2026-12-07';
 async function start(t,fetcher){
   const ids=new Map();
   const create=()=>({events:{},children:[],dataset:{},hidden:true,textContent:'',classList:{toggle(){}},
-    addEventListener(name,fn){this.events[name]=fn},setAttribute(){},scrollIntoView(){},
+    addEventListener(name,fn){this.events[name]=fn},setAttribute(k,v){this.attrs??={};this.attrs[k]=v},scrollIntoView(){},
     append(...items){this.children.push(...items)},replaceChildren(...items){this.children=items},
     querySelectorAll(){return this.children.filter(x=>x.events.click)}
   });
@@ -88,4 +88,19 @@ test('consentimento para e-mail não é reaproveitado após mudar para WhatsApp'
  assert.equal(el('want-reminder').checked,false);
  el('slots').children[0].events.click();await submit();
  assert.equal(sent[0].reminder.channel,'email');assert.equal(sent[1].reminder,null);
+});
+
+test('selecionar horário preserva os botões e o foco do teclado',async t=>{
+ const el=await start(t,async url=>{
+  if(url==='/api/public')return catalog();
+  if(url.startsWith('/api/slots'))return Response.json({max:day,days:[{day,slots:[600,660]}]});
+  assert.fail(url);
+ });
+ el('services').children[0].events.click();await tick();
+ const [first,second]=el('slots').children;
+ first.events.click();
+ assert.equal(el('slots').children[0],first);assert.equal(first.attrs['aria-pressed'],'true');
+ second.events.click();
+ assert.equal(el('slots').children[1],second);assert.equal(second.attrs['aria-pressed'],'true');
+ assert.equal(first.attrs['aria-pressed'],'false');
 });

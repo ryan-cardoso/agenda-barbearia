@@ -25,9 +25,11 @@ export function configuredChannels(env){
     /^[a-z][a-z0-9_]{2,127}$/.test(env.WHATSAPP_TEMPLATE_NAME||'')&&/^v\d+\.\d+$/.test(env.WHATSAPP_API_VERSION||''))out.push('whatsapp');
   return out;
 }
+export class ReminderChannelChanged extends Error {}
 export function chooseReminder(b,channel,env,phone,day,start,now=Date.now()){
   if(!b||!configuredChannels(env).includes(channel))return {channel:'none',email:null,due:null,state:'none',consent:null};
-  if(b.channel!==channel||b.consent!==true)throw new Error('A opção de lembrete mudou. Atualize a página ou reserve sem lembrete.');
+  if(b.channel!==channel)throw new ReminderChannelChanged('O canal de lembrete mudou. Escolha o horário novamente e confira a nova opção.');
+  if(b.consent!==true)throw new Error('Confirme a opção de lembrete ou reserve sem lembrete.');
   const email=channel==='email'?emailAddress(typeof b.email==='string'?b.email.trim():''):null;
   if(channel==='email'&&!email)throw new Error('Informe um e-mail válido ou desmarque o lembrete.');
   if(channel==='whatsapp'&&!waNumber(phone))throw new Error('Informe um telefone brasileiro válido ou desmarque o lembrete.');

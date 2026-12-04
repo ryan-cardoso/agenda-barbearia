@@ -14,9 +14,9 @@ function reminderUI(){
 $('want-reminder').onchange=reminderUI;
 const longDay = d=>fmtDay(d,{weekday:'long',day:'numeric',month:'long'});
 const setPressed=(b,val)=>b.setAttribute('aria-pressed',String(val));
-function chooseTime(n){
+function chooseTime(n,button){
   if(submitting)return;
-  selectedTime=n; renderSlots(); $('details').hidden=false;
+  selectedTime=n; for(const b of $('slots').querySelectorAll('button'))setPressed(b,b===button); $('details').hidden=false;
   $('chosen').textContent=service.name+' · '+longDay(selectedDay)+' às '+fmtTime(n)+' · '+fmtMoney(service.cents);
   message($('form-error'),'');
   message($('error'),'');
@@ -27,7 +27,7 @@ function renderSlots(){
   const day=week.days.find(d=>d.day===selectedDay);
   if(!day?.slots.length){slots.append(node('p','muted','Sem horários disponíveis neste dia.'));return}
   for(const time of day.slots){
-    const b=btn(fmtTime(time),'slot',()=>chooseTime(time));
+    const b=btn(fmtTime(time),'slot',()=>chooseTime(time,b));
     setPressed(b,time===selectedTime); slots.append(b);
   }
 }

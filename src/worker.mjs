@@ -1,4 +1,4 @@
-import {configuredChannels,chooseReminder,reminderAt,processReminders} from './reminders.mjs';
+import {configuredChannels,chooseReminder,reminderAt,processReminders,ReminderChannelChanged} from './reminders.mjs';
 import {today,validDay,addDays,weekday,minute,fits,upcoming,overlaps} from './time.mjs';
 const apiHeaders = {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const pageHeaders = {
@@ -117,7 +117,7 @@ async function book(db,b,env,internal=false){
   const cfg=await one(db,'SELECT reminder_channel FROM shop WHERE id=1');
   let reminder;
   try{reminder=chooseReminder(internal?null:b.reminder,cfg.reminder_channel,env,v.phone,v.day,v.start)}
-  catch(e){bad(e.message)}
+  catch(e){bad(e.message,e instanceof ReminderChannelChanged?409:400)}
   // Validate settings again inside the write to avoid using a stale schedule or service.
   const q=await run(db,`INSERT INTO bookings(id,day,start_min,end_min,kind,service_id,service_name,customer,phone,payment,cents,created_at,
     reminder_channel,reminder_email,reminder_at,reminder_state,reminder_consent_at)
