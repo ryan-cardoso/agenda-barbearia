@@ -139,7 +139,7 @@ async function adminSnapshot(db,url,env){
   const [shop,services,hours,bookings]=await Promise.all([
     one(db,'SELECT * FROM shop WHERE id=1'),rows(db,'SELECT * FROM services ORDER BY id'),
     rows(db,'SELECT * FROM hours ORDER BY weekday'),
-    rows(db,'SELECT id,day,start_min,end_min,kind,service_name,customer,phone,payment,cents,status,received,reminder_state FROM bookings WHERE day=? ORDER BY start_min,created_at',day)]);
+    rows(db,'SELECT id,day,start_min,end_min,kind,service_name,customer,phone,payment,cents,status,received,reminder_state,reminder_version FROM bookings WHERE day=? ORDER BY start_min,created_at',day)]);
   let received=0,receivable=0;
   for(const b of bookings) if(b.kind==='booking'&&b.status==='active') b.received?received+=b.cents:receivable+=b.cents;
   return {shop,services,hours,bookings,day,today:now,received,receivable,reminderChannels:configuredChannels(env)};
@@ -191,6 +191,9 @@ async function adminAction(db,req,path,env){
       q=await run(db,"UPDATE bookings SET received=? WHERE id=? AND status='active' AND kind='booking'",+b.received,b.id);
     }else{
       if(old.kind!=='booking')bad('Para mudar um bloqueio, remova e cadastre novamente.');
+      if(b.version!==undefined && !int(b.version,0,Number.MAX_SAFE_INTEGER))bad('Versão de reserva inválida.');
+      if(b.version!==undefined && b.version!==old.reminder_version)
+        bad('A reserva mudou em outra sessão. Feche a edição e atualize a agenda.',409);
       const len=old.end_min-old.start_min, end=b.start+len;
       await checkSlot(db,b.day,b.start,len,true);
       if(b.day===old.day&&b.start===old.start_min)return json({ok:true});
@@ -201,10 +204,10 @@ async function adminAction(db,req,path,env){
         WHEN NOT EXISTS (SELECT 1 FROM shop WHERE id=1 AND reminder_channel=bookings.reminder_channel) THEN 'cancelled'
         WHEN ? IS NULL THEN 'skipped' ELSE 'pending' END,
       reminder_version=reminder_version+1,reminder_claimed_at=NULL,reminder_sent_at=NULL
-      WHERE id=? AND status='active' AND EXISTS (
+      WHERE id=? AND status='active' AND reminder_version=? AND EXISTS (
       SELECT 1 FROM hours h WHERE h.weekday=? AND h.opened=1 AND h.start_min<=? AND h.end_min>=?
       AND (h.break_start IS NULL OR h.break_start>=? OR h.break_end<=?))`,
-      b.day,b.start,end,due,due,b.id,weekday(b.day),b.start,end,end,b.start);
+      b.day,b.start,end,due,due,b.id,old.reminder_version,weekday(b.day),b.start,end,end,b.start);
     }
     if(!q.meta.changes)bad('A agenda mudou. Atualize e tente novamente.',409);
   }else bad('Ação não encontrada.',404);

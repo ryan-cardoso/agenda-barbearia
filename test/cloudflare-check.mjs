@@ -42,6 +42,13 @@ try{
   const c=ad.headers.get('set-cookie').split(';')[0];
   const state=await (await target.fetch(origin+'/api/admin/data?day='+day,{headers:{cookie:c}})).json();
   assert.equal(state.bookings.length,1);assert.equal(state.receivable,3500);assert.equal(state.received,0);
+  const oldVersion=state.bookings[0].reminder_version;
+  const moves=await Promise.all([780,840].map(start=>post('/api/admin/move',
+    {id:winner.id,version:oldVersion,day,start},c)));
+  assert.deepEqual(moves.map(r=>r.status).sort(),[200,409]);
+  const moved=await db.prepare('SELECT start_min,reminder_version FROM bookings WHERE id=?').bind(winner.id).first();
+  assert.equal(moved.start_min,[780,840][moves.findIndex(r=>r.status===200)]);
+  assert.equal(moved.reminder_version,oldVersion+1);
   assert.equal((await post('/api/admin/cancel',{id:winner.id},c)).status,200);
   assert.equal((await post('/api/admin/reminders',{channel:'email'},c)).status,200);
   const rb=await post('/api/book',{...sample,reminder:{channel:'email',consent:true,email:'demo@example.test'}});
@@ -51,5 +58,5 @@ try{
   const now=bookingTime(day,600)-3600_000;
   const rem=await Promise.all([processReminders({DB:db,...emailCfg},{now,send}),processReminders({DB:db,...emailCfg},{now,send})]);
   assert.equal(rem[0].sent+rem[1].sent,1);assert.equal(number,1);
-  console.log('Worker + D1 no Miniflare: migrações, disputa, painel, liberação e lembrete único aprovados.');
+  console.log('Worker + D1 no Miniflare: migrações, disputa, painel, remarcação concorrente, liberação e lembrete único aprovados.');
 }finally{await mf.dispose()}

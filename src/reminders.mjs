@@ -45,7 +45,7 @@ export async function sendReminder(env,b,send=fetch,now=Date.now()){
       id:b.id+'-'+b.reminder_version,
       to:b.reminder_email,
       subject:'Lembrete: seu horário na '+b.shop_name,
-      text:'Olá, '+b.customer+'! Seu horário de '+b.service_name+' na '+b.shop_name+' é hoje, '+dateText+', às '+hourText+' (horário da Bahia).'
+      text:'Olá, '+b.customer+'! Seu horário de '+b.service_name+' na '+b.shop_name+' está marcado para '+dateText+', às '+hourText+' (horário da Bahia).'
     };
     const data=JSON.stringify(msg),ts=String(Math.floor(now/1000));
     const r=await send(emailUrl(env.REMINDER_EMAIL_URL),{method:'POST',headers:{'Content-Type':'application/json'},
@@ -66,26 +66,47 @@ export async function sendReminder(env,b,send=fetch,now=Date.now()){
   }else throw new Error('channel');
 }
 const stmt=(db,sql,...a)=>db.prepare(sql).bind(...a);
-export async function processReminders(env,{now=Date.now(),send=fetch}={}){
+export async function processReminders(env,{now,send=fetch,clock=now===undefined?Date.now:()=>now}={}){
+  // A seleção só enumera candidatos; cada nova tentativa usa o relógio no momento da disputa.
+  const started=now??clock();
   const channels=configuredChannels(env);
   if(!channels.length)return {sent:0,failed:0};
   const db=env.DB,shop=await stmt(db,'SELECT name,reminder_channel FROM shop WHERE id=1').first();
   if(!shop||!channels.includes(shop.reminder_channel))return {sent:0,failed:0};
   const channel=shop.reminder_channel;
   await db.batch([
-    stmt(db,"UPDATE bookings SET reminder_state='skipped' WHERE status='active' AND reminder_state='pending' AND reminder_channel=? AND reminder_at < ?",channel,now-grace),
-    stmt(db,"UPDATE bookings SET reminder_state='failed' WHERE reminder_state='sending' AND reminder_claimed_at < ?",now-3*60_000)
+    stmt(db,"UPDATE bookings SET reminder_state='skipped' WHERE status='active' AND reminder_state='pending' AND reminder_channel=? AND reminder_at < ?",channel,started-grace),
+    stmt(db,"UPDATE bookings SET reminder_state='failed' WHERE reminder_state='sending' AND reminder_claimed_at < ?",started-3*60_000)
   ]);
-  const candidates=(await stmt(db,"SELECT id,reminder_version FROM bookings WHERE status='active' AND reminder_state='pending' AND reminder_channel=? AND reminder_at BETWEEN ? AND ? ORDER BY reminder_at LIMIT 24",channel,now-grace,now).all()).results;
+  const candidates=(await stmt(db,"SELECT id,reminder_version FROM bookings WHERE status='active' AND reminder_state='pending' AND reminder_channel=? AND reminder_at BETWEEN ? AND ? ORDER BY reminder_at LIMIT 24",channel,started-grace,started).all()).results;
   let sent=0,failed=0;
   for(const c of candidates){
-    const claimed=await stmt(db,"UPDATE bookings SET reminder_state='sending',reminder_claimed_at=? WHERE id=? AND status='active' AND reminder_channel=? AND reminder_state='pending' AND reminder_version=? AND EXISTS (SELECT 1 FROM shop WHERE id=1 AND reminder_channel=?) RETURNING id",now,c.id,channel,c.reminder_version,channel).first();
-    if(!claimed)continue;
-    const b=await stmt(db,"SELECT b.*,s.name AS shop_name FROM bookings b JOIN shop s ON s.id=1 AND s.reminder_channel=b.reminder_channel WHERE b.id=? AND b.status='active' AND b.reminder_state='sending' AND b.reminder_version=?",c.id,c.reminder_version).first();
+    const claimedAt=clock();
+    const claimed=await stmt(db,`UPDATE bookings SET reminder_state='sending',reminder_claimed_at=?
+      WHERE id=? AND status='active' AND reminder_channel=? AND reminder_state='pending' AND reminder_version=?
+      AND reminder_at BETWEEN ? AND ? AND EXISTS (SELECT 1 FROM shop WHERE id=1 AND reminder_channel=?) RETURNING id`,
+      claimedAt,c.id,channel,c.reminder_version,claimedAt-grace,claimedAt,channel).first();
+    if(!claimed){
+      await stmt(db,`UPDATE bookings SET reminder_state='skipped'
+        WHERE id=? AND status='active' AND reminder_channel=? AND reminder_state='pending' AND reminder_version=? AND reminder_at < ?`,
+        c.id,channel,c.reminder_version,claimedAt-grace).run();
+      continue;
+    }
+    const b=await stmt(db,`SELECT b.*,s.name AS shop_name FROM bookings b
+      JOIN shop s ON s.id=1 AND s.reminder_channel=b.reminder_channel
+      WHERE b.id=? AND b.status='active' AND b.reminder_state='sending' AND b.reminder_version=?`,c.id,c.reminder_version).first();
     if(!b)continue;
+    const dispatchAt=clock();
+    if(b.reminder_at<dispatchAt-grace){
+      await stmt(db,"UPDATE bookings SET reminder_state='skipped' WHERE id=? AND reminder_state='sending' AND reminder_version=?",
+        b.id,c.reminder_version).run();
+      continue;
+    }
     let ok=false;
-    try{await sendReminder(env,b,send,now);ok=true;sent++}catch{failed++}
-    await stmt(db,"UPDATE bookings SET reminder_state=?,reminder_sent_at=? WHERE id=? AND reminder_state='sending' AND reminder_version=?",ok?'sent':'failed',ok?now:null,b.id,c.reminder_version).run();
+    try{await sendReminder(env,b,send,dispatchAt);ok=true;sent++}catch{failed++}
+    const confirmedAt=ok?Math.max(dispatchAt,clock()):null;
+    await stmt(db,"UPDATE bookings SET reminder_state=?,reminder_sent_at=? WHERE id=? AND reminder_state='sending' AND reminder_version=?",
+      ok?'sent':'failed',confirmedAt,b.id,c.reminder_version).run();
   }
   return {sent,failed};
 }

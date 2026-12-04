@@ -1,7 +1,7 @@
 import {$,node,btn,api,message,fmtMoney,fmtTime,fmtDay,addDay,paymentNames,minute} from './shared.mjs';
 const reminderNames={pending:'Lembrete agendado',sending:'Enviando lembrete',sent:'Lembrete aceito pelo serviço',failed:'Lembrete não confirmado',skipped:'Lembrete não enviado',cancelled:'Lembrete cancelado'};
 const notify=(s,isErr=false)=>message($('admin-message'),s,isErr);
-let snapshot, revision=0, moveId;
+let snapshot, revision=0, moveId, moveVersion;
 const value=(f,k)=>f.elements.namedItem(k);
 function loginView(show){
   $('login').hidden=!show; $('dashboard').hidden=show;
@@ -62,7 +62,7 @@ function renderBookings(items){
         actions.append(btn(b.received?'Voltar para a receber':'Marcar como recebido','secondary small',
           clickAction('Pagamento atualizado.',{id:b.id,received:!b.received},'received')));
         actions.append(btn('Remarcar','secondary small',()=>{
-          moveId=b.id; const f=$('move-form');
+          moveId=b.id; moveVersion=b.reminder_version; const f=$('move-form');
           $('move-description').textContent=b.customer+' · '+b.service_name+' · '+fmtDay(b.day)+' às '+fmtTime(b.start_min);
           dateMin(value(f,'day'),snapshot.today);value(f,'day').value=b.day;value(f,'time').value=fmtTime(b.start_min);
           message($('move-error'),'');$('move-dialog').showModal();
@@ -158,7 +158,7 @@ doForm('hours',async(f,d)=>{
 });
 doForm('move-form',async(f,d)=>{
   message($('move-error'),'');
-  await action('move',{id:moveId,day:d.get('day'),start:minute(d.get('time'))},'Reserva remarcada para '+fmtDay(d.get('day'))+' às '+d.get('time')+'.');
+  await action('move',{id:moveId,version:moveVersion,day:d.get('day'),start:minute(d.get('time'))},'Reserva remarcada para '+fmtDay(d.get('day'))+' às '+d.get('time')+'.');
   $('move-dialog').close();
 },(s,e)=>message($('move-error'),s,e));
 try{
