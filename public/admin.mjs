@@ -3,8 +3,23 @@ const reminderNames={pending:'Lembrete agendado',sending:'Enviando lembrete',sen
 const notify=(s,isErr=false)=>message($('admin-message'),s,isErr);
 let snapshot, revision=0, moveId, moveVersion, needsSettingsRefresh=false, refreshWarning=false;
 const value=(f,k)=>f.elements.namedItem(k);
+const renderedSettings=new Map();
+let pendingDay, navigation=0;
+function renderPart(key,data,render){
+  const stamp=JSON.stringify(data);
+  if(renderedSettings.get(key)===stamp)return;
+  render();
+  renderedSettings.set(key,stamp);
+}
+function writeDay(){
+  if(pendingDay)throw new Error('Aguarde carregar o dia escolhido antes de alterar a agenda.');
+  return snapshot?.day||$('day').value;
+}
 function loginView(show){
-  if(show&&$('move-dialog').open)$('move-dialog').close();
+  if(show){
+    if($('move-dialog').open)$('move-dialog').close();
+    renderedSettings.clear();
+  }
   $('login').hidden=!show; $('dashboard').hidden=show;
 }
 function doForm(id,cb,error=notify){
@@ -30,6 +45,7 @@ async function adminData(day,full=false,quiet=false){
     if(full){renderSettings(out);loginView(false);needsSettingsRefresh=false}
     return true;
   }catch(e){
+    if(rev!==revision)return false;
     if(e.status===401)loginView(true);
     if(!quiet)throw e;
   }
@@ -39,7 +55,7 @@ async function action(path,payload,label,full=false){
   // O POST já foi aceito. Uma falha ao reler a agenda não deve pedir que
   // o barbeiro repita a ação nem manter aberto um formulário já enviado.
   let refreshed=false;
-  try{refreshed=await adminData($('day').value,full)}
+  try{if(!pendingDay)refreshed=await adminData($('day').value,full)}
   catch{/* O estado da sessão já é tratado por adminData. */}
   if(full&&!refreshed)needsSettingsRefresh=true;
   refreshWarning=!refreshed||needsSettingsRefresh;
@@ -114,30 +130,40 @@ function serviceForm(s){
 }
 const weekdays=['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
 function renderSettings(a){
-  $('shop-title').textContent=a.shop.name;
-  const rc=$('reminder-channel');
-  for(const option of rc.options)option.disabled=option.value!=='none'&&!a.reminderChannels.includes(option.value);
-  rc.value=a.reminderChannels.includes(a.shop.reminder_channel)?a.shop.reminder_channel:'none';
-  $('reminders-config').textContent=a.reminderChannels.length
-    ?'Só é possível selecionar canais já configurados. O WhatsApp oficial pode cobrar por envio.'
-    :'Nenhum canal foi configurado ainda. Veja as instruções de ativação no pacote; o botão de calendário e o resumo manual do WhatsApp continuam disponíveis.';
-  const f=$('shop-form');
-  for(const k of ['name','address','whatsapp'])value(f,k).value=a.shop[k];
-  $('share-url').value=location.origin+'/';
-  $('greeting').value='Olá! Para ver os serviços e reservar um horário na '+a.shop.name+', acesse: '+$('share-url').value;
-  const list=$('admin-services');list.replaceChildren(...a.services.map(serviceForm),serviceForm(null));
-  const select=$('manual-service'); select.replaceChildren(...a.services.filter(s=>s.active).map(s=>{
-    const o=node('option','',s.name+' · '+fmtMoney(s.cents));o.value=s.id;return o
-  }));
-  $('hour-fields').replaceChildren(...a.hours.map(h=>{
-    const d=node('div','hours-row'),n=h.weekday,x=node('div','fields');
-    d.append(check(weekdays[n]+' · aberto','open'+n,!!h.opened));
-    x.append(field('Início','time','start'+n,fmtTime(h.start_min),{required:''}),
-      field(h.end_min===1440?'Fim (00:00 representa meia-noite)':'Fim','time','end'+n,h.end_min===1440?'00:00':fmtTime(h.end_min),{required:''}),
-      field('Início da pausa','time','bs'+n,h.break_start==null?'':fmtTime(h.break_start)),
-      field('Fim da pausa','time','be'+n,h.break_end==null?'':h.break_end===1440?'00:00':fmtTime(h.break_end)));
-    d.append(x);return d;
-  }));
+  renderPart('reminders',[a.reminderChannels,a.shop.reminder_channel],()=>{
+    const rc=$('reminder-channel');
+    for(const option of rc.options)option.disabled=option.value!=='none'&&!a.reminderChannels.includes(option.value);
+    rc.value=a.reminderChannels.includes(a.shop.reminder_channel)?a.shop.reminder_channel:'none';
+    $('reminders-config').textContent=a.reminderChannels.length
+      ?'Só é possível selecionar canais já configurados. O WhatsApp oficial pode cobrar por envio.'
+      :'Nenhum canal foi configurado ainda. Veja as instruções de ativação no pacote; o botão de calendário e o resumo manual do WhatsApp continuam disponíveis.';
+  });
+  renderPart('shop',[a.shop.name,a.shop.address,a.shop.whatsapp],()=>{
+    $('shop-title').textContent=a.shop.name;
+    const f=$('shop-form');
+    for(const k of ['name','address','whatsapp'])value(f,k).value=a.shop[k];
+    $('share-url').value=location.origin+'/';
+    $('greeting').value='Olá! Para ver os serviços e reservar um horário na '+a.shop.name+', acesse: '+$('share-url').value;
+  });
+  renderPart('services',a.services,()=>{
+    const list=$('admin-services');list.replaceChildren(...a.services.map(serviceForm),serviceForm(null));
+    const select=$('manual-service'), previous=select.value, active=a.services.filter(s=>s.active);
+    select.replaceChildren(...active.map(s=>{
+      const o=node('option','',s.name+' · '+fmtMoney(s.cents));o.value=s.id;return o
+    }));
+    if(active.some(s=>String(s.id)===previous))select.value=previous;
+  });
+  renderPart('hours',a.hours,()=>{
+    $('hour-fields').replaceChildren(...a.hours.map(h=>{
+      const d=node('div','hours-row'),n=h.weekday,x=node('div','fields');
+      d.append(check(weekdays[n]+' · aberto','open'+n,!!h.opened));
+      x.append(field('Início','time','start'+n,fmtTime(h.start_min),{required:''}),
+        field(h.end_min===1440?'Fim (00:00 representa meia-noite)':'Fim','time','end'+n,h.end_min===1440?'00:00':fmtTime(h.end_min),{required:''}),
+        field('Início da pausa','time','bs'+n,h.break_start==null?'':fmtTime(h.break_start)),
+        field('Fim da pausa','time','be'+n,h.break_end==null?'':h.break_end===1440?'00:00':fmtTime(h.break_end)));
+      d.append(x);return d;
+    }));
+  });
 }
 for(const [id,target] of [['copy-link','share-url'],['copy-greeting','greeting']]){
   $(id).onclick=async()=>{
@@ -145,11 +171,26 @@ for(const [id,target] of [['copy-link','share-url'],['copy-greeting','greeting']
     catch{$(target).focus();$(target).select();notify('Texto selecionado. Use a opção Copiar do seu aparelho.')}
   };
 }
-const pick=day=>adminData(day).catch(e=>notify(e.message,true));
+async function pick(day){
+  const serial=++navigation;
+  pendingDay=day||undefined;
+  if(snapshot)$('day').value=snapshot.day;
+  if(!pendingDay){revision++;$('bookings').setAttribute('aria-busy','false');return}
+  $('bookings').setAttribute('aria-busy','true');
+  try{await adminData(day)}
+  catch(e){if(serial===navigation)notify(e.message,true)}
+  finally{
+    if(serial===navigation){
+      pendingDay=undefined;
+      $('bookings').setAttribute('aria-busy','false');
+    }
+  }
+}
 $('day').onchange=()=>pick($('day').value);
-$('day-prev').onclick=()=>pick(addDay($('day').value,-1));
-$('day-next').onclick=()=>pick(addDay($('day').value,1));
+$('day-prev').onclick=()=>pick(addDay(pendingDay||$('day').value,-1));
+$('day-next').onclick=()=>pick(addDay(pendingDay||$('day').value,1));
 $('refresh').onclick=async()=>{
+  if(pendingDay)return;
   try{
     if(await adminData($('day').value,needsSettingsRefresh)&&refreshWarning){
       refreshWarning=false;
@@ -159,15 +200,15 @@ $('refresh').onclick=async()=>{
 };
 $('move-close').onclick=()=>$('move-dialog').close();
 $('logout').onclick=async()=>{
-  try{await api('/api/admin/logout',{});revision++;snapshot=null;needsSettingsRefresh=false;refreshWarning=false;$('bookings').replaceChildren();$('login-form').reset();loginView(true);notify('')}
+  try{await api('/api/admin/logout',{});revision++;navigation++;pendingDay=undefined;snapshot=null;needsSettingsRefresh=false;refreshWarning=false;$('bookings').setAttribute('aria-busy','false');$('bookings').replaceChildren();$('login-form').reset();loginView(true);notify('')}
   catch(e){notify(e.message,true)}
 };
 doForm('login-form',async(f,d)=>{await api('/api/admin/login',{key:d.get('key')});f.reset();await adminData(null,true);notify('')});
 doForm('reminders-form',async(f,d)=>await action('reminders',{channel:d.get('channel')},'Preferência de lembretes salva.',true));
 doForm('shop-form',async(f,d)=>await action('shop',Object.fromEntries(d),'Dados salvos.',true));
-doForm('manual',async(f,d)=>{await action('create',{day:$('day').value,start:minute(d.get('time')),serviceId:Number(d.get('service')),
+doForm('manual',async(f,d)=>{await action('create',{day:writeDay(),start:minute(d.get('time')),serviceId:Number(d.get('service')),
   name:d.get('name'),phone:d.get('phone'),payment:d.get('payment')},'Encaixe lançado.');f.reset()});
-doForm('block',async(f,d)=>{await action('block',{day:$('day').value,start:minute(d.get('start')),end:d.get('end')==='00:00'?1440:minute(d.get('end')),name:d.get('name')},'Período bloqueado.');f.reset()});
+doForm('block',async(f,d)=>{await action('block',{day:writeDay(),start:minute(d.get('start')),end:d.get('end')==='00:00'?1440:minute(d.get('end')),name:d.get('name')},'Período bloqueado.');f.reset()});
 doForm('hours',async(f,d)=>{
   const hours=weekdays.map((_,n)=>({weekday:n,opened:d.has('open'+n),start:d.get('start'+n),
     end:d.get('end'+n)==='00:00'?'24:00':d.get('end'+n),
@@ -184,5 +225,5 @@ try{
   if(s.signedIn)await adminData(null,true);else loginView(true);
 }catch(e){loginView(true);notify(e.message,true)}
 setInterval(()=>{
-  if(!$('dashboard').hidden&&!document.hidden&&!$('move-dialog').open) adminData($('day').value,false,true);
+  if(!pendingDay&&!$('dashboard').hidden&&!document.hidden&&!$('move-dialog').open) adminData($('day').value,false,true);
 },15000);

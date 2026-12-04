@@ -16,6 +16,8 @@ Se mudar o expediente ou a pausa e a mudança afetar um corte já confirmado, a 
 
 Se o catálogo não abrir por falha de conexão, o cliente pode usar **Tentar de novo**. Se o preço ou a duração mudar durante a reserva, o site mostra os dados atualizados e pede que o cliente escolha o horário novamente antes de confirmar.
 
+No painel, espere o novo dia carregar antes de adicionar um encaixe ou bloqueio. Salvar uma seção não limpa rascunhos de outras seções que não mudaram no servidor.
+
 Se o painel confirmar que uma ação foi salva, mas avisar que a tela ficou desatualizada, clique em **Atualizar agenda** em vez de lançar o encaixe de novo.
 
 O cliente pode salvar o corte como arquivo `.ics` com alerta de uma hora. O aplicativo de calendário e suas permissões determinam se ele notificará. Remarcar no site não atualiza automaticamente um evento já importado. Para lembretes automáticos por e-mail ou WhatsApp, veja **ATIVAR-LEMBRETES.md**. Os envios ficam desativados até o dono configurar e escolher um canal.
