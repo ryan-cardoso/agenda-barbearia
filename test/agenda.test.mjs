@@ -106,6 +106,7 @@ test('configuração de serviços e expediente muda a visão pública sem preço
   assert.equal(a.bookings[0].cents,3500);assert.equal(a.bookings[0].end_min,660);
   const hours=a.hours.map(h=>({weekday:h.weekday,opened:!!h.opened,start:'09:00',end:'18:00',breakStart:'',breakEnd:''}));
   hours[weekday(tmr())].opened=false;
+  assert.equal((await post('/api/admin/cancel',{id:a.bookings[0].id},c)).status,200);
   assert.equal((await post('/api/admin/hours',{hours},c)).status,200);
   assert.deepEqual(await slots(),[]);
 });

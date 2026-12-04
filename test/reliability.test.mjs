@@ -163,3 +163,24 @@ test('virada de mês na Bahia, data bissexta e limite inclusivo de 28 dias',()=>
   assert.equal(upcoming('2028-03-28',600,now),true);
   assert.equal(upcoming('2028-03-29',600,now),false);
 });
+
+test('novo expediente preserva cortes confirmados e permite tentar de novo depois de remarcar',async t=>{
+  const x=await setup(t),b=await x.booked(),weekDay=weekday(x.day),otherDay=(weekDay+1)%7;
+  const current=()=>x.app.env.DB.sql.prepare('SELECT * FROM hours ORDER BY weekday').all();
+  const before=current();
+  const label=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+  const hours=before.map(h=>({weekday:h.weekday,opened:!!h.opened,start:label(h.start_min),end:label(h.end_min),
+    breakStart:h.break_start==null?'':label(h.break_start),breakEnd:h.break_end==null?'':label(h.break_end)}));
+  hours[otherDay].start='08:45';
+  hours[weekDay].breakStart='10:30';
+  hours[weekDay].breakEnd='13:00';
+  const refused=await x.admin('hours',{hours});
+  assert.equal(refused.status,409);
+  assert.match((await refused.json()).error,/remarque ou cancele/i);
+  assert.deepEqual(current(),before,'um conflito não pode salvar parcialmente a semana');
+  assert.equal(x.row(b.id).start_min,600);
+  assert.equal((await x.admin('move',{id:b.id,day:x.day,start:780})).status,200);
+  assert.equal((await x.admin('hours',{hours})).status,200,'o corte pode começar na hora em que a pausa termina');
+  assert.equal(current()[otherDay].start_min,525);
+  assert.equal(current()[weekDay].break_end,780);
+});

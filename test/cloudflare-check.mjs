@@ -42,6 +42,11 @@ try{
   const c=ad.headers.get('set-cookie').split(';')[0];
   const state=await (await target.fetch(origin+'/api/admin/data?day='+day,{headers:{cookie:c}})).json();
   assert.equal(state.bookings.length,1);assert.equal(state.receivable,3500);assert.equal(state.received,0);
+  const shifts=state.hours.map(h=>({weekday:h.weekday,opened:!!h.opened,start:'09:00',end:'18:00',breakStart:'',breakEnd:''}));
+  shifts[weekday(day)].opened=false;
+  const conflicting=await post('/api/admin/hours',{hours:shifts},c);
+  assert.equal(conflicting.status,409,await conflicting.clone().text());
+  assert.equal((await db.prepare('SELECT opened FROM hours WHERE weekday=?').bind(weekday(day)).first()).opened,1);
   const oldVersion=state.bookings[0].reminder_version;
   const moves=await Promise.all([780,840].map(start=>post('/api/admin/move',
     {id:winner.id,version:oldVersion,day,start},c)));
@@ -50,6 +55,11 @@ try{
   assert.equal(moved.start_min,[780,840][moves.findIndex(r=>r.status===200)]);
   assert.equal(moved.reminder_version,oldVersion+1);
   assert.equal((await post('/api/admin/cancel',{id:winner.id},c)).status,200);
+  const saved=await post('/api/admin/hours',{hours:shifts},c);
+  assert.equal(saved.status,200,await saved.clone().text());
+  assert.equal((await db.prepare('SELECT opened FROM hours WHERE weekday=?').bind(weekday(day)).first()).opened,0);
+  shifts[weekday(day)].opened=true;
+  assert.equal((await post('/api/admin/hours',{hours:shifts},c)).status,200);
   assert.equal((await post('/api/admin/reminders',{channel:'email'},c)).status,200);
   const rb=await post('/api/book',{...sample,reminder:{channel:'email',consent:true,email:'demo@example.test'}});
   assert.equal(rb.status,201);assert.equal((await rb.json()).reminder.state,'pending');
@@ -58,5 +68,5 @@ try{
   const now=bookingTime(day,600)-3600_000;
   const rem=await Promise.all([processReminders({DB:db,...emailCfg},{now,send}),processReminders({DB:db,...emailCfg},{now,send})]);
   assert.equal(rem[0].sent+rem[1].sent,1);assert.equal(number,1);
-  console.log('Worker + D1 no Miniflare: migrações, disputa, painel, remarcação concorrente, liberação e lembrete único aprovados.');
+  console.log('Worker + D1 no Miniflare: migrações, disputa, painel, proteção de expediente, remarcação concorrente, liberação e lembrete único aprovados.');
 }finally{await mf.dispose()}

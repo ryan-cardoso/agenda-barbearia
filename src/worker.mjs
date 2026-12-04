@@ -170,9 +170,22 @@ async function adminAction(db,req,path,env){
       const start=minute(h.start),end=minute(h.end),bs=h.breakStart===''?null:minute(h.breakStart),be=h.breakEnd===''?null:minute(h.breakEnd);
       if(!int(h.weekday,0,6)||typeof h.opened!=='boolean'||!int(start,0,1439)||!int(end,start+1,1440)||
         ((bs===null)!==(be===null))||(bs!==null&&(!int(bs,start,end-1)||!int(be,bs+1,end))))bad('Revise horário e pausa de cada dia.');
-      return stmt(db,'UPDATE hours SET opened=?,start_min=?,end_min=?,break_start=?,break_end=? WHERE weekday=?',+h.opened,start,end,bs,be,h.weekday);
+      return [h.weekday,+h.opened,start,end,bs,be];
     });
-    await db.batch(updates);
+    // Validação e gravação na mesma instrução: uma reserva concorrente não pode
+    // aparecer entre a conferência do novo expediente e a gravação.
+    const now=today();
+    const saved=await run(db,`WITH proposed(day,opened,start_min,end_min,break_start,break_end) AS
+      (VALUES ${updates.map(()=>'(?,?,?,?,?,?)').join(',')})
+      UPDATE hours SET opened=p.opened,start_min=p.start_min,end_min=p.end_min,
+        break_start=p.break_start,break_end=p.break_end
+      FROM proposed p WHERE hours.weekday=p.day AND NOT EXISTS (
+        SELECT 1 FROM bookings b JOIN proposed q ON q.day=CAST(strftime('%w',b.day) AS INTEGER)
+        WHERE b.day>=? AND (b.day>? OR b.end_min>?) AND b.status='active' AND b.kind='booking'
+        AND (q.opened=0 OR b.start_min<q.start_min OR b.end_min>q.end_min OR
+          (q.break_start IS NOT NULL AND b.start_min<q.break_end AND b.end_min>q.break_start))
+      )`,...updates.flat(),now.day,now.day,now.min);
+    if(saved.meta.changes!==7)bad('O novo expediente entra em conflito com um corte confirmado. Remarque ou cancele o agendamento antes de salvar.',409);
   }else if(path==='/api/admin/block'){
     const now=today(),start=b.start,end=b.end,name=line(b.name,70)||'Bloqueio';
     if(!int(start,0,1439)||!int(end,start+1,1440)||!upcoming(b.day,start,now)||name.length>70)bad('Informe um período futuro válido.');
