@@ -1,7 +1,7 @@
 import {$,node,btn,api,message,fmtMoney,fmtTime,fmtDay,addDay,paymentNames,minute} from './shared.mjs';
 const reminderNames={pending:'Lembrete agendado',sending:'Enviando lembrete',sent:'Lembrete aceito pelo serviço',failed:'Lembrete não confirmado',skipped:'Lembrete não enviado',cancelled:'Lembrete cancelado'};
 const notify=(s,isErr=false)=>message($('admin-message'),s,isErr);
-let snapshot, revision=0, moveId, moveVersion;
+let snapshot, revision=0, moveId, moveVersion, needsSettingsRefresh=false, refreshWarning=false;
 const value=(f,k)=>f.elements.namedItem(k);
 function loginView(show){
   $('login').hidden=!show; $('dashboard').hidden=show;
@@ -20,13 +20,14 @@ async function adminData(day,full=false,quiet=false){
   const rev=++revision;
   try{
     const out=await api('/api/admin/data'+(day?'?day='+encodeURIComponent(day):''));
-    if(rev!==revision)return;
+    if(rev!==revision)return false;
     const changed=out.day!==snapshot?.day||JSON.stringify(out.bookings)!==JSON.stringify(snapshot?.bookings);
     snapshot=out; $('day').value=out.day;
     $('received').textContent=fmtMoney(out.received);
     $('receivable').textContent=fmtMoney(out.receivable);
     if(changed||full)renderBookings(out.bookings);
-    if(full){renderSettings(out);loginView(false)}
+    if(full){renderSettings(out);loginView(false);needsSettingsRefresh=false}
+    return true;
   }catch(e){
     if(e.status===401)loginView(true);
     if(!quiet)throw e;
@@ -34,8 +35,17 @@ async function adminData(day,full=false,quiet=false){
 }
 async function action(path,payload,label,full=false){
   await api('/api/admin/'+path,payload);
-  await adminData($('day').value,full);
-  notify(label);
+  // O POST já foi aceito. Uma falha ao reler a agenda não deve pedir que
+  // o barbeiro repita a ação nem manter aberto um formulário já enviado.
+  let refreshed=false;
+  try{refreshed=await adminData($('day').value,full)}
+  catch{/* O estado da sessão já é tratado por adminData. */}
+  if(full&&!refreshed)needsSettingsRefresh=true;
+  refreshWarning=!refreshed||needsSettingsRefresh;
+  const recovery=$('dashboard').hidden
+    ?' Entre novamente para conferir, sem reenviar.'
+    :' Use Atualizar agenda para conferir, sem reenviar.';
+  notify(label+(refreshWarning?' A tela pode estar desatualizada.'+recovery:''));
 }
 function clickAction(label,payload,what){
   return async e=>{
@@ -138,10 +148,17 @@ const pick=day=>adminData(day).catch(e=>notify(e.message,true));
 $('day').onchange=()=>pick($('day').value);
 $('day-prev').onclick=()=>pick(addDay($('day').value,-1));
 $('day-next').onclick=()=>pick(addDay($('day').value,1));
-$('refresh').onclick=()=>pick($('day').value);
+$('refresh').onclick=async()=>{
+  try{
+    if(await adminData($('day').value,needsSettingsRefresh)&&refreshWarning){
+      refreshWarning=false;
+      notify('Agenda atualizada.');
+    }
+  }catch(e){notify(e.message,true)}
+};
 $('move-close').onclick=()=>$('move-dialog').close();
 $('logout').onclick=async()=>{
-  try{await api('/api/admin/logout',{});revision++;snapshot=null;$('bookings').replaceChildren();$('login-form').reset();loginView(true);notify('')}
+  try{await api('/api/admin/logout',{});revision++;snapshot=null;needsSettingsRefresh=false;refreshWarning=false;$('bookings').replaceChildren();$('login-form').reset();loginView(true);notify('')}
   catch(e){notify(e.message,true)}
 };
 doForm('login-form',async(f,d)=>{await api('/api/admin/login',{key:d.get('key')});f.reset();await adminData(null,true);notify('')});
