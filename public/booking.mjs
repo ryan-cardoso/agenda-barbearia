@@ -17,6 +17,7 @@ function chooseTime(n){
   selectedTime=n; renderSlots(); $('details').hidden=false;
   $('chosen').textContent=service.name+' · '+longDay(selectedDay)+' às '+fmtTime(n)+' · '+fmtMoney(service.cents);
   message($('form-error'),'');
+  message($('error'),'');
 }
 function renderSlots(){
   const slots=$('slots'); slots.replaceChildren();
@@ -87,16 +88,20 @@ $('next').onclick=()=>{from=addDay(from,7);loadWeek()};
 $('book-form').addEventListener('submit',async e=>{
   e.preventDefault();
   if(selectedTime===undefined)return;
-  const submit=e.submitter, f=new FormData(e.currentTarget);
-  submit.disabled=true; message($('form-error'),'');
+  const submit=e.submitter||e.currentTarget.querySelector('[type=submit]'), f=new FormData(e.currentTarget);
+  if(submit?.disabled)return;
+  if(submit)submit.disabled=true; message($('form-error'),'');
   try{
     confirmation(await api('/api/book',{serviceId:service.id,day:selectedDay,start:selectedTime,
       name:f.get('name'),phone:f.get('phone'),payment:f.get('payment'),quoteCents:service.cents,quoteMinutes:service.minutes,
       reminder:f.has('wantReminder')?{channel:data.shop.reminder_channel,consent:true,email:f.get('reminderEmail')}:null}));
   }catch(err){
-    if(err.status===409){const d=selectedDay;await loadWeek(d);message($('error'),err.message,true);$('error').scrollIntoView({block:'center'})}
+    if(err.status===409){
+      await loadCatalog({id:service.id,from,day:selectedDay,notice:err.message});
+      if(!$('error').hidden)$('error').scrollIntoView({block:'center'});
+    }
     else message($('form-error'),err.message,true);
-  }finally{submit.disabled=false}
+  }finally{if(submit)submit.disabled=false}
 });
 function icsText(s){return String(s||'').replace(/\\/g,'\\\\').replace(/\r?\n/g,'\\n').replace(/[,;]/g,m=>'\\'+m)}
 function icsUtc(dt){return dt.toISOString().replace(/[-:]/g,'').replace(/\.\d{3}/,'')}
@@ -118,18 +123,44 @@ $('ics').onclick=()=>{
   const a=node('a'); a.href=URL.createObjectURL(file);a.download='agendamento-barbearia.ics';
   document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 };
-try{
-  data=await api('/api/public');
-  reminderUI();
-  $('shop-name').textContent=data.shop.name;
-  $('shop-address').textContent=data.shop.address;
-  document.title=data.shop.name+' | Agendamento';
-  $('services').replaceChildren();
-  if(!data.services.length)$('services').append(node('p','muted','Nenhum serviço disponível no momento.'));
-  for(const s of data.services){
-    const b=btn('','service',()=>{message($('error'),'');changeService(s)});
-    b.dataset.id=s.id;setPressed(b,false);
-    const left=node('div');left.append(node('strong','',s.name),node('small','',s.minutes+' min'));
-    b.append(left,node('span','price',fmtMoney(s.cents))); $('services').append(b);
+async function loadCatalog(recovery){
+  const v=++version;
+  selectedTime=undefined;
+  $('details').hidden=true;
+  $('calendar').hidden=true;
+  message($('error'),'');
+  $('services').replaceChildren(node('p','muted','Consultando serviços…'));
+  try{
+    const payload=await api('/api/public');
+    if(v!==version)return;
+    data=payload;
+    reminderUI();
+    $('shop-name').textContent=data.shop.name;
+    $('shop-address').textContent=data.shop.address;
+    document.title=data.shop.name+' | Agendamento';
+    $('services').replaceChildren();
+    if(!data.services.length)$('services').append(node('p','muted','Nenhum serviço disponível no momento.'));
+    for(const s of data.services){
+      const b=btn('','service',()=>{message($('error'),'');changeService(s)});
+      b.dataset.id=s.id;setPressed(b,s.id===recovery?.id);
+      const left=node('div');left.append(node('strong','',s.name),node('small','',s.minutes+' min'));
+      b.append(left,node('span','price',fmtMoney(s.cents))); $('services').append(b);
+    }
+    if(recovery){
+      service=data.services.find(s=>s.id===recovery.id);
+      if(!service){
+        message($('error'),'Esse serviço não está mais disponível. Escolha outra opção.',true);
+        return;
+      }
+      from=recovery.from>=data.today&&recovery.from<=addDay(data.today,28)?recovery.from:data.today;
+      $('calendar').hidden=false;
+      message($('error'),recovery.notice,true);
+      await loadWeek(recovery.day);
+    }
+  }catch(e){
+    if(v!==version)return;
+    message($('error'),e.message,true);
+    $('services').replaceChildren(btn('Tentar de novo','secondary',()=>loadCatalog(recovery)));
   }
-}catch(e){message($('error'),e.message,true);$('services').replaceChildren()}
+}
+await loadCatalog();

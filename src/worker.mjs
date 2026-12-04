@@ -111,7 +111,7 @@ async function book(db,b,env,internal=false){
   const s=await one(db,'SELECT id,name,minutes,cents FROM services WHERE id=? AND active=1',b.serviceId);
   if(!s)bad('Serviço indisponível.',409);
   if(!internal && ((b.quoteCents!==undefined && b.quoteCents!==s.cents) || (b.quoteMinutes!==undefined && b.quoteMinutes!==s.minutes)))
-    bad('O serviço mudou. Recarregue a página para conferir o novo preço ou duração.',409);
+    bad('O serviço mudou. Confira o preço ou a duração e escolha um horário novamente.',409);
   await checkSlot(db,v.day,v.start,s.minutes,internal);
   const id=crypto.randomUUID();
   const cfg=await one(db,'SELECT reminder_channel FROM shop WHERE id=1');
