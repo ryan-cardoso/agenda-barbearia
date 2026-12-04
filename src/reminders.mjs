@@ -5,7 +5,8 @@ const grace = 12*60_000;
 export const bookingTime = (day,start)=> Date.parse(day+'T00:00:00-03:00')+start*60_000;
 export const reminderAt = (day,start,now=Date.now())=>{
   const due=bookingTime(day,start)-hour;
-  return Number.isFinite(due)&&due>now ? due : null;
+  // Uma reserva feita exatamente 60 min antes ainda está no prazo.
+  return Number.isFinite(due)&&due>=now ? due : null;
 };
 function emailUrl(v){
   try{
