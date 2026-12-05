@@ -1,0 +1,98 @@
+{
+  "project": "Agenda de Barbearia",
+  "layer": "funções reais em Node, sem Worker/SQLite/navegador nesta rodada; nenhum envio",
+  "node": "v24.22.3",
+  "total": 100000,
+  "passed": 100000,
+  "failed": 0,
+  "hashes": {
+    "time": "9d986737ebe8de0574f7d9a1b8b51faa4d6a3fc403426ed1dbf594c1cccab328",
+    "reminders": "620785d24c3b6f39d6122d0b700c8d8d392bbd81ee8a3d0952dcaa970c639bf7"
+  },
+  "groups": [
+    {
+      "name": "Calendário: datas e dia da semana",
+      "total": 10500,
+      "passed": 10500,
+      "failed": 0,
+      "cases": []
+    },
+    {
+      "name": "Calendário: dias inexistentes no mês",
+      "total": 6000,
+      "passed": 6000,
+      "failed": 0,
+      "cases": []
+    },
+    {
+      "name": "Calendário: adição e subtração atravessando meses",
+      "total": 10000,
+      "passed": 10000,
+      "failed": 0,
+      "cases": []
+    },
+    {
+      "name": "Hora: conversão e 24:00 como fronteira",
+      "total": 1441,
+      "passed": 1441,
+      "failed": 0,
+      "cases": []
+    },
+    {
+      "name": "Hora: minutos fora do intervalo",
+      "total": 59,
+      "passed": 59,
+      "failed": 0,
+      "cases": []
+    },
+    {
+      "name": "Calendário: instante UTC para hora civil da Bahia",
+      "total": 12000,
+      "passed": 12000,
+      "failed": 0,
+      "cases": []
+    },
+    {
+      "name": "Reservas: horizonte e corte do mesmo dia",
+      "total": 10000,
+      "passed": 10000,
+      "failed": 0,
+      "cases": []
+    },
+    {
+      "name": "Intervalos: interseção por minutos, sem sobrepor bordas",
+      "total": 10000,
+      "passed": 10000,
+      "failed": 0,
+      "cases": []
+    },
+    {
+      "name": "Expediente: atividade, limites, pausa e duração",
+      "total": 10000,
+      "passed": 10000,
+      "failed": 0,
+      "cases": []
+    },
+    {
+      "name": "Lembrete: corte exato de 60 min e virada de dia",
+      "total": 10000,
+      "passed": 10000,
+      "failed": 0,
+      "cases": []
+    },
+    {
+      "name": "WhatsApp: normalização local de números fictícios",
+      "total": 10000,
+      "passed": 10000,
+      "failed": 0,
+      "cases": []
+    },
+    {
+      "name": "Lembrete: endereço de teste, sintaxe e limite do tamanho",
+      "total": 10000,
+      "passed": 10000,
+      "failed": 0,
+      "cases": []
+    }
+  ]
+}

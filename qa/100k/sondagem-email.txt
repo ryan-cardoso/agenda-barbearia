@@ -1,0 +1,6 @@
+{"entrada":"cliente@-teste.invalid","validador":"cliente@-teste.invalid"}
+{"entrada":"cliente@teste-.invalid","validador":"cliente@teste-.invalid"}
+{"entrada":".cliente@example.invalid","validador":".cliente@example.invalid"}
+{"entrada":"cliente..cpf@example.invalid","validador":"cliente..cpf@example.invalid"}
+{"entrada":"cliente.@example.invalid","validador":"cliente.@example.invalid"}
+{"entrada":"cliente+agenda@example.invalid","validador":"cliente+agenda@example.invalid"}

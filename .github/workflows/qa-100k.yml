@@ -1,0 +1,32 @@
+name: 100 mil testes - agenda-barbearia
+on:
+  push:
+    branches: [qa/agenda-100k-testes]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  estresse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      TZ: America/Bahia
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Executar 100 mil casos locais fictícios
+        shell: bash
+        run: |
+          node qa/100k/runner.mjs . resultado-ci.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: resultado-100k-agenda
+          path: |
+            resultado-ci.*
+            resumo-ci.tsv
+            casos-ci.json
