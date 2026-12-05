@@ -2,6 +2,7 @@ name: Mil baterias - agenda-barbearia
 on:
   push:
     branches: [qa/agenda-1000-baterias]
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
