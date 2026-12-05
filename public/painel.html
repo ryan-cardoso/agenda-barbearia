@@ -1,5 +1,5 @@
 <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#111d18">
-<title>Painel do barbeiro</title><link rel="stylesheet" href="/styles.css"><script type="module" src="/admin.mjs"></script></head>
+<title>Painel do barbeiro</title><script src="/theme.js"></script><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/theme.css"><script type="module" src="/admin.mjs"></script></head>
 <body><header class="top"><div class="topwrap"><a class="brand" href="/"><span class="brand-icon" aria-hidden="true">✂</span><span>AGENDA DA BARBEARIA</span></a><a class="toplink" href="/">Ver página do cliente <span aria-hidden="true">↗</span></a></div></header>
 <main class="shell"><section class="hero"><p class="eyebrow"><span></span> ÁREA PRIVADA</p><h1>Painel do barbeiro.</h1><p>Acompanhe a agenda, edite seus serviços e registre o que recebeu.</p></section>
 <div id="admin-message" class="notice" role="status" hidden></div>
@@ -37,4 +37,8 @@
 <details class="card"><summary>Expediente e pausas</summary><p class="helper inlineform">Desative dias sem atendimento. Deixe os dois campos de pausa vazios se não houver pausa.</p><form id="hours" class="stack inlineform"><div id="hour-fields"></div><button class="primary small" type="submit">Salvar expediente</button></form></details>
 </div>
 <dialog id="move-dialog"><form id="move-form" class="stack"><h2>Remarcar reserva</h2><p id="move-description" class="helper"></p><label>Nova data<input required type="date" name="day"></label><label>Nova hora<input required type="time" name="time"></label><p class="notice error" id="move-error" hidden role="alert"></p><div class="actions"><button class="primary small" type="submit">Salvar novo horário</button><button id="move-close" class="secondary small" type="button">Voltar</button></div></form></dialog>
-<footer>Agendamento online · Horário local da Bahia</footer></main></body></html>
+<footer class="theme-footer"><span>Agendamento online · Horário local da Bahia</span>
+<fieldset id="theme-choice" class="theme-choice" hidden><legend>Aparência</legend>
+<label><input type="radio" name="agenda-theme" value="current" checked>Atual</label>
+<label><input type="radio" name="agenda-theme" value="classic">Clássico</label>
+</fieldset></footer></main></body></html>
