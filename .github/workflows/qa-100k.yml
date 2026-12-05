@@ -22,11 +22,16 @@ jobs:
         shell: bash
         run: |
           node qa/100k/runner.mjs . resultado-ci.json
+      - name: Regressão de reservas, lembretes e adaptador local
+        run: npm test
+      - name: 10 mil casos de formato de e-mail simulados
+        run: node qa/email/estresse.mjs resultado-email-ci.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: resultado-100k-agenda
           path: |
             resultado-ci.*
+            resultado-email-ci.json
             resumo-ci.tsv
             casos-ci.json

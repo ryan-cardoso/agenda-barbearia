@@ -1,0 +1,68 @@
+{
+  "executed": 10000,
+  "passed": 10000,
+  "failed": 0,
+  "coverage": "Worker e adaptador de e-mail em memória; nenhuma mensagem enviada.",
+  "results": [
+    {
+      "name": "válido: ponto, + e subdomínio",
+      "passed": 1000,
+      "failed": 0,
+      "examples": []
+    },
+    {
+      "name": "inválido: ponto no início",
+      "passed": 1000,
+      "failed": 0,
+      "examples": []
+    },
+    {
+      "name": "inválido: ponto no fim",
+      "passed": 1000,
+      "failed": 0,
+      "examples": []
+    },
+    {
+      "name": "inválido: pontos consecutivos",
+      "passed": 1000,
+      "failed": 0,
+      "examples": []
+    },
+    {
+      "name": "inválido: rótulo inicial com hífen",
+      "passed": 1000,
+      "failed": 0,
+      "examples": []
+    },
+    {
+      "name": "inválido: rótulo final com hífen",
+      "passed": 1000,
+      "failed": 0,
+      "examples": []
+    },
+    {
+      "name": "inválido: espaço/controle no meio",
+      "passed": 1000,
+      "failed": 0,
+      "examples": []
+    },
+    {
+      "name": "inválido: arroba adicional",
+      "passed": 1000,
+      "failed": 0,
+      "examples": []
+    },
+    {
+      "name": "inválido: controle no fim",
+      "passed": 1000,
+      "failed": 0,
+      "examples": []
+    },
+    {
+      "name": "inválido: rótulo de domínio longo",
+      "passed": 1000,
+      "failed": 0,
+      "examples": []
+    }
+  ]
+}

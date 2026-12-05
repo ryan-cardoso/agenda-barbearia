@@ -17,8 +17,7 @@ function doPost(e) {
     for (let i=0;i<expected.length;i++) diff |= expected.charCodeAt(i)^input.sig.charCodeAt(i);
     if (diff !== 0) return output(false);
     const m = JSON.parse(input.data);
-    if (!/^[-a-f0-9]{36}-\d+$/.test(m.id || '') || typeof m.to !== 'string' || m.to.length>160 ||
-        !/^[A-Za-z0-9.!#$%&'*+\/=?^_{}|~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(m.to) ||
+    if (!/^[-a-f0-9]{36}-\d+$/.test(m.id || '') || !emailAddress(m.to) ||
         typeof m.subject !== 'string' || m.subject.length>150 || /[\r\n]/.test(m.subject) ||
         typeof m.text !== 'string' || m.text.length>600) return output(false);
     lock = LockService.getScriptLock();
@@ -34,4 +33,17 @@ function doPost(e) {
   } finally {
     if (lock && lock.hasLock()) lock.releaseLock();
   }
+}
+
+function emailAddress(value) {
+  if (typeof value !== 'string' || value.length > 160 || /[\s\u0000-\u001f\u007f]/.test(value)) return null;
+  const parts = value.split('@');
+  if (parts.length !== 2) return null;
+  const [local, domain] = parts;
+  // Mantém a sintaxe simples do formulário, incluindo endereços com + e subdomínios.
+  if (!local || local.length > 64 || !/^[A-Za-z0-9!#$%&'*+\/=?^_{}|~.-]+$/.test(local) ||
+      local.startsWith('.') || local.endsWith('.') || local.includes('..')) return null;
+  const labels = domain.split('.');
+  if (labels.length < 2 || !labels.every(label => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label))) return null;
+  return value;
 }

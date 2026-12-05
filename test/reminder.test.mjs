@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import {createHmac} from 'node:crypto';
 import {localApp,demoKey} from '../local/server.mjs';
 import {today,addDays,weekday} from '../src/time.mjs';
-import {bookingTime,configuredChannels,chooseReminder,processReminders,sendReminder} from '../src/reminders.mjs';
+import {emailAddress,bookingTime,configuredChannels,chooseReminder,processReminders,sendReminder} from '../src/reminders.mjs';
 const cfg={
   REMINDER_EMAIL_URL:'https://script.google.com/macros/s/FICTICIO/exec',
   REMINDER_EMAIL_SECRET:'chave-exclusiva-de-teste-sem-envio',
@@ -38,6 +38,23 @@ test('reserva sem consentimento nunca envia; valida opt-in e endereço',async t=
   const res=await (await x.book(null)).json();assert.equal(res.reminder.state,'none');
   assert.equal(x.info(res.id).reminder_consent_at,null);
   assert.deepEqual(await processReminders(x.app.env,{now:x.at,send:x.send}),{sent:0,failed:0});
+});
+test('reserva recusa e-mails malformados sem ocupar o horário',async t=>{
+  const x=await setup(t);await x.mode('email');
+  for(const email of ['cliente@-teste.invalid','cliente@teste-.invalid','.cliente@example.invalid',
+    'cliente..cpf@example.invalid','cliente.@example.invalid','a@a..example.invalid','a@b.example.invalid\noutro']){
+    const r=await x.book({...x.reminder,email});assert.equal(r.status,400,email);
+  }
+  const r=await x.book({...x.reminder,email:' cliente+agenda@sub-dominio.example.test '});
+  assert.equal(r.status,201);
+  assert.equal(x.info((await r.json()).id).reminder_email,'cliente+agenda@sub-dominio.example.test');
+  assert.equal(x.sent.length,0);
+});
+test('lembrete antigo malformado termina como falha sem chamar o provedor',async t=>{
+  const x=await setup(t);await x.mode('email');const b=await (await x.book()).json();
+  x.app.env.DB.sql.prepare('UPDATE bookings SET reminder_email=? WHERE id=?').run('cliente@-teste.invalid',b.id);
+  assert.deepEqual(await processReminders(x.app.env,{now:x.at,send:x.send}),{sent:0,failed:1});
+  assert.equal(x.sent.length,0);assert.equal(x.info(b.id).reminder_state,'failed');
 });
 test('agenda e-mail para 9h, assina conteúdo e entrega uma vez sob concorrência',async t=>{
   const x=await setup(t);await x.mode('email');
@@ -113,11 +130,13 @@ test('adaptador Google valida assinatura, recusa repetição e respeita a cota',
     MailApp:{getRemainingDailyQuota:()=>remaining,sendEmail:v=>{sent.push(v);remaining--}}
   });
   runInContext(readFileSync(new URL('../integrations/google-mail.gs',import.meta.url),'utf8'),ctx);
-  function request(n,valid=true){
-    const ts=String(Math.floor(Date.now()/1000)),data=JSON.stringify({id:'4de29df5-ef2f-4ea1-a088-73c694d9e811-'+n,to:'teste@example.test',subject:'Lembrete',text:'Agendado às 10:00.'});
+  function request(n,valid=true,to='teste@example.test'){
+    const ts=String(Math.floor(Date.now()/1000)),data=JSON.stringify({id:'4de29df5-ef2f-4ea1-a088-73c694d9e811-'+n,to,subject:'Lembrete',text:'Agendado às 10:00.'});
     const sig=valid?createHmac('sha256',secret).update(ts+'.'+data).digest('hex'):'a'.repeat(64);
     return JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({ts,data,sig})}}).text).ok;
   }
+  assert.equal(request(888,true,'teste@-dominio.invalid'),false);
+  assert.equal(request(889,true,'.teste@example.invalid'),false);
   assert.equal(request(0,false),false);assert.equal(sent.length,0);
   assert.equal(request(1),true);assert.equal(request(1),true);assert.equal(sent.length,1);
   assert.equal(request(2),false);assert.equal(sent.length,1);
@@ -133,4 +152,10 @@ test('canal mudou: pede atualização sem gravar reserva nem reaproveitar consen
  assert.equal((await x.book({channel:'whatsapp',consent:false})).status,400);
  assert.equal((await x.book({channel:'whatsapp',consent:true})).status,201);
  assert.equal(x.sent.length,0);
+});
+
+test('rejeita controle final e respeita tamanhos sem perder subdomínios',()=>{
+ const local='a'.repeat(64), host='a'.repeat(63);
+ assert.equal(emailAddress(local+'@'+host+'.test'),local+'@'+host+'.test');
+ for(const value of [local+'x@host.test','a@'+host+'x.test','a@host.test\n','a@localhost','a@host.test@outro.test'])assert.equal(emailAddress(value),null,value);
 });

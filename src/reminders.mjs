@@ -15,7 +15,18 @@ function emailUrl(v){
       /^\/macros\/s\/[\w-]+\/exec$/.test(u.pathname)&&!u.search&&!u.hash?u.href:null;
   }catch{return null}
 }
-export const emailAddress=v=>typeof v==='string'&&v.length<=160&&/^[A-Za-z0-9.!#$%&'*+\/=?^_{}|~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(v)?v:null;
+export function emailAddress(value) {
+  if (typeof value !== 'string' || value.length > 160 || /[\s\u0000-\u001f\u007f]/.test(value)) return null;
+  const parts = value.split('@');
+  if (parts.length !== 2) return null;
+  const [local, domain] = parts;
+  // Mantém a sintaxe simples do formulário, incluindo endereços com + e subdomínios.
+  if (!local || local.length > 64 || !/^[A-Za-z0-9!#$%&'*+\/=?^_{}|~.-]+$/.test(local) ||
+      local.startsWith('.') || local.endsWith('.') || local.includes('..')) return null;
+  const labels = domain.split('.');
+  if (labels.length < 2 || !labels.every(label => /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/.test(label))) return null;
+  return value;
+}
 export const waNumber=v=>typeof v==='string'&&/^(?:55)?[1-9]\d\d{8,9}$/.test(v)?(v.length<12?'55'+v:v):null;
 export function configuredChannels(env){
   const out=[];
@@ -44,9 +55,12 @@ async function signature(secret,text){
 export async function sendReminder(env,b,send=fetch,now=Date.now()){
   const hourText=clock(b.start_min),dateText=dateLabel(b.day);
   if(b.reminder_channel==='email'){
+    // Registros anteriores podem ter sido salvos com a validação antiga.
+    const to=emailAddress(b.reminder_email);
+    if(!to)throw new Error('recipient');
     const msg={
       id:b.id+'-'+b.reminder_version,
-      to:b.reminder_email,
+      to,
       subject:'Lembrete: seu horário na '+b.shop_name,
       text:'Olá, '+b.customer+'! Seu horário de '+b.service_name+' na '+b.shop_name+' está marcado para '+dateText+', às '+hourText+' (horário da Bahia).'
     };
