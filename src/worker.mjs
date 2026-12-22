@@ -6,6 +6,7 @@ const pageHeaders = {
   'X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Frame-Options':'DENY'
 };
 const labels = Object.freeze({pix:'Pix',cash:'Dinheiro',card:'Cartão',pending:'A combinar'});
+const codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const te = new TextEncoder();
 const hx = a => [...new Uint8Array(a)].map(v=>v.toString(16).padStart(2,'0')).join('');
 const json = (v,status=200,headers={})=>new Response(JSON.stringify(v),{status,headers:{...apiHeaders,...headers}});
@@ -19,7 +20,10 @@ const int = (x,l,h)=>typeof x==='number' && Number.isInteger(x) && x>=l && x<=h;
 const line = (x,max)=>typeof x==='string' ? x.trim().replace(/[\u0000-\u001f\u007f]/g,' ').slice(0,max+1) : '';
 const phoneDigits=x=>typeof x==='string'?x.replace(/\D/g,''):'';
 const has=(o,k)=>Object.hasOwn(o,k);
-const keyOk=env=>typeof env.ADMIN_KEY==='string' && env.ADMIN_KEY.length>=24;
+const demoKey='piloto-local-chave-de-teste-2026';
+const keyOk=env=>typeof env.ADMIN_KEY==='string' && env.ADMIN_KEY.length>=24 &&
+  (env.ADMIN_KEY!==demoKey || env.ALLOW_DEMO_KEY==='true');
+const trustProxy=env=>{const v=env?.TRUST_PROXY;return v===true||v===1||(typeof v==='string'&&['true','1'].includes(v.trim().toLowerCase()))};
 const eq=(a,b)=>{
   if(a.length!==b.length)return false;
   let n=0; for(let i=0;i<a.length;i++) n|=a.charCodeAt(i)^b.charCodeAt(i);
@@ -36,8 +40,44 @@ async function signedIn(request,env) {
   const [exp,nonce,sig]=value.split('.');
   return Number(exp)>Date.now()/1000 && eq(sig,await sign(env.ADMIN_KEY,'session:'+exp+'.'+nonce));
 }
-function cookie(req,val,age) {
-  const local=['127.0.0.1','localhost','[::1]'].includes(new URL(req.url).hostname);
+export function bookingCode(rand=crypto){
+  const bytes=rand.getRandomValues(new Uint8Array(8));
+  let s=''; for(const b of bytes)s+=codeAlphabet[b & 31];
+  return 'BRB-'+s.slice(0,4)+'-'+s.slice(4);
+}
+function headerToken(req,name){
+  const raw=req.headers.get(name);
+  if(!raw)return '';
+  return raw.split(',')[0].trim();
+}
+function validOrigin(s){
+  try{
+    const u=new URL(s);
+    return (u.protocol==='http:'||u.protocol==='https:') && u.username==='' && u.password==='' &&
+      u.pathname==='/' && !u.search && !u.hash;
+  }catch{return false}
+}
+function effectiveOrigin(req,url,env){
+  if(typeof env.PUBLIC_ORIGIN==='string' && validOrigin(env.PUBLIC_ORIGIN.trim()))
+    return new URL(env.PUBLIC_ORIGIN.trim()).origin;
+  // Cabeçalhos de proxy só valem com TRUST_PROXY explícito; sem isso, um cliente
+  // local poderia forjar origem/HTTPS ou trocar o IP usado no rate limit.
+  if(!trustProxy(env)) return url.origin;
+  const proto=headerToken(req,'x-forwarded-proto').toLowerCase();
+  const host=headerToken(req,'x-forwarded-host');
+  const useProto=proto==='https'||proto==='http'?proto+':':url.protocol;
+  const useHost=/^(?:[a-z0-9.-]+|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i.test(host||url.host)?(host||url.host):url.host;
+  const candidate=useProto+'//'+useHost;
+  return validOrigin(candidate)?new URL(candidate).origin:url.origin;
+}
+function sameOrigin(req,expected){
+  const value=req.headers.get('origin');
+  if(!value)return false;
+  try{return new URL(value).origin===expected}catch{return false}
+}
+function cookie(req,val,age,env) {
+  const origin=new URL(effectiveOrigin(req,new URL(req.url),env));
+  const local=['127.0.0.1','localhost','[::1]'].includes(origin.hostname) && origin.protocol==='http:';
   return 'barber_session='+val+'; Path=/; Max-Age='+age+'; SameSite=Strict; HttpOnly'+(local?'':'; Secure');
 }
 async function bump(db,env,req,type,max,period){
@@ -69,24 +109,30 @@ async function body(req) {
 async function publicShop(db,env){
   const shop=await one(db,'SELECT name,address,whatsapp,reminder_channel FROM shop WHERE id=1');
   if(!configuredChannels(env).includes(shop.reminder_channel))shop.reminder_channel='none';
-  const services=await rows(db,'SELECT id,name,minutes,cents FROM services WHERE active=1 ORDER BY id');
-  return {shop,services};
+  const services=await rows(db,'SELECT id,barber_id,name,minutes,cents FROM services WHERE active=1 ORDER BY id');
+  const barbers=await rows(db,'SELECT id,name FROM barbers WHERE active=1 ORDER BY id');
+  return {shop,services,barbers};
 }
-async function checkSlot(db,day,start,minutes,internal=false) {
+async function checkSlot(db,day,start,minutes,internal=false,barberId=1) {
   const now=today();
   if(!validDay(day)||!int(start,0,1439)||start+minutes>1440||!upcoming(day,start,now))
     bad('Escolha um horário futuro dentro dos próximos 28 dias.');
-  const h=await one(db,'SELECT * FROM hours WHERE weekday=?',weekday(day));
+  const h=await one(db,'SELECT * FROM hours WHERE barber_id=? AND weekday=?',barberId,weekday(day));
   if(!fits(h,start,start+minutes) || (!internal && (start-h.start_min)%15!==0))
     bad('O serviço não cabe nesse horário. Escolha outro.',409);
 }
 async function availability(db,url){
   const id=Number(url.searchParams.get('service')), from=url.searchParams.get('from'), now=today();
   if(!int(id,1,1e9)||!validDay(from)||from<now.day||from>addDays(now.day,28)) bad('Semana ou serviço inválido.');
-  const service=await one(db,'SELECT minutes FROM services WHERE id=? AND active=1',id);
+  const service=await one(db,'SELECT minutes,barber_id FROM services WHERE id=? AND active=1',id);
   if(!service)bad('Esse serviço não está disponível.',404);
-  const [hours,busy]=await Promise.all([rows(db,'SELECT * FROM hours'),
-    rows(db,`SELECT day,start_min,end_min FROM bookings WHERE status='active' AND day BETWEEN ? AND ?`,from,addDays(from,6))]);
+  const requested=url.searchParams.get('barber');
+  if(requested!==null && !int(Number(requested),1,1e9))bad('Barbeiro inválido.');
+  const barberId=requested!==null?Number(requested):service.barber_id;
+  const barber=await one(db,'SELECT id FROM barbers WHERE id=? AND active=1',barberId);
+  if(!barber)bad('Esse barbeiro não está disponível.',404);
+  const [hours,busy]=await Promise.all([rows(db,'SELECT * FROM hours WHERE barber_id=?',barberId),
+    rows(db,`SELECT day,start_min,end_min FROM bookings WHERE status='active' AND barber_id=? AND day BETWEEN ? AND ?`,barberId,from,addDays(from,6))]);
   const days=[];
   for(let i=0;i<7;i++){
     const day=addDays(from,i); if(day>addDays(now.day,28))break;
@@ -97,7 +143,7 @@ async function availability(db,url){
     }
     days.push({day,slots});
   }
-  return {from,days,max: addDays(now.day,28)};
+  return {from,days,max: addDays(now.day,28),barberId};
 }
 function getBookingInput(b,internal=false) {
   const name=line(b.name,80), phone=phoneDigits(b.phone), payment=b.payment;
@@ -108,41 +154,65 @@ function getBookingInput(b,internal=false) {
 }
 async function book(db,b,env,internal=false){
   const v=getBookingInput(b,internal);
-  const s=await one(db,'SELECT id,name,minutes,cents FROM services WHERE id=? AND active=1',b.serviceId);
+  const s=await one(db,'SELECT id,name,minutes,cents,barber_id FROM services WHERE id=? AND active=1',b.serviceId);
   if(!s)bad('Serviço indisponível.',409);
   if(!internal && ((b.quoteCents!==undefined && b.quoteCents!==s.cents) || (b.quoteMinutes!==undefined && b.quoteMinutes!==s.minutes)))
     bad('O serviço mudou. Confira o preço ou a duração e escolha um horário novamente.',409);
-  await checkSlot(db,v.day,v.start,s.minutes,internal);
-  const id=crypto.randomUUID();
+  let barberId=s.barber_id;
+  if(b.barberId!==undefined && b.barberId!==null){
+    if(!int(b.barberId,1,1e9))bad('Barbeiro inválido.');
+    barberId=b.barberId;
+  }
+  const barber=await one(db,'SELECT id FROM barbers WHERE id=? AND active=1',barberId);
+  if(!barber)bad('Esse barbeiro não está disponível.',404);
+  await checkSlot(db,v.day,v.start,s.minutes,internal,barberId);
   const cfg=await one(db,'SELECT reminder_channel FROM shop WHERE id=1');
   let reminder;
   try{reminder=chooseReminder(internal?null:b.reminder,cfg.reminder_channel,env,v.phone,v.day,v.start)}
   catch(e){bad(e.message,e instanceof ReminderChannelChanged?409:400)}
   // Validate settings again inside the write to avoid using a stale schedule or service.
-  const q=await run(db,`INSERT INTO bookings(id,day,start_min,end_min,kind,service_id,service_name,customer,phone,payment,cents,created_at,
-    reminder_channel,reminder_email,reminder_at,reminder_state,reminder_consent_at)
-  SELECT ?,?,?,?, 'booking',s.id,s.name,?,?,?,s.cents,?, ?,?,?,?,?
-  FROM services s, hours h WHERE s.id=? AND s.active=1 AND s.minutes=? AND
-  s.cents=? AND h.weekday=? AND h.opened=1 AND h.start_min<=? AND h.end_min>=? AND
-  (h.break_start IS NULL OR h.break_start>=? OR h.break_end<=?) AND (?=1 OR (? - h.start_min)%15=0)
-  AND (?='none' OR EXISTS (SELECT 1 FROM shop WHERE id=1 AND reminder_channel=?))`,
-  id,v.day,v.start,v.start+s.minutes,v.name,v.phone,v.payment,Date.now(),reminder.channel,reminder.email,reminder.due,reminder.state,reminder.consent,
-  s.id,s.minutes,s.cents,weekday(v.day),v.start,v.start+s.minutes,v.start+s.minutes,v.start,internal?1:0,v.start,reminder.channel,reminder.channel);
-  if(!q.meta.changes)bad('A agenda mudou. Escolha novamente.',409);
+  let id,code,q;
+  for(let attempt=0;attempt<6;attempt++){
+    id=crypto.randomUUID(); code=bookingCode();
+    try{
+      q=await run(db,`INSERT INTO bookings(id,barber_id,code,day,start_min,end_min,kind,service_id,service_name,customer,phone,payment,cents,created_at,
+        reminder_channel,reminder_email,reminder_at,reminder_state,reminder_consent_at)
+      SELECT ?,?,?,?,?,?, 'booking',s.id,s.name,?,?,?,s.cents,?, ?,?,?,?,?
+      FROM services s, hours h, barbers br WHERE s.id=? AND s.active=1 AND s.minutes=? AND
+      s.cents=? AND br.id=? AND br.active=1 AND h.barber_id=? AND h.weekday=? AND h.opened=1 AND h.start_min<=? AND h.end_min>=? AND
+      (h.break_start IS NULL OR h.break_start>=? OR h.break_end<=?) AND (?=1 OR (? - h.start_min)%15=0)
+      AND (?='none' OR EXISTS (SELECT 1 FROM shop WHERE id=1 AND reminder_channel=?))`,
+      id,barberId,code,v.day,v.start,v.start+s.minutes,v.name,v.phone,v.payment,Date.now(),reminder.channel,reminder.email,reminder.due,reminder.state,reminder.consent,
+      s.id,s.minutes,s.cents,barberId,barberId,weekday(v.day),v.start,v.start+s.minutes,v.start+s.minutes,v.start,internal?1:0,v.start,reminder.channel,reminder.channel);
+    }catch(e){
+      if(/UNIQUE constraint failed: bookings\.code/i.test(String(e)))continue;
+      throw e;
+    }
+    break;
+  }
+  if(!q?.meta.changes)bad('A agenda mudou. Escolha novamente.',409);
   const snapshot=await one(db,'SELECT service_name,cents FROM bookings WHERE id=?',id);
   const shop=await one(db,'SELECT name,address,whatsapp FROM shop WHERE id=1');
-  return {id,day:v.day,start:v.start,end:v.start+s.minutes,name:v.name,service:snapshot.service_name,cents:snapshot.cents,payment:v.payment,shop,reminder:{state:reminder.state,channel:reminder.channel}};
+  return {id,barberId,code,day:v.day,start:v.start,end:v.start+s.minutes,name:v.name,service:snapshot.service_name,cents:snapshot.cents,payment:v.payment,shop,reminder:{state:reminder.state,channel:reminder.channel}};
 }
 async function adminSnapshot(db,url,env){
   const now=today().day, day=url.searchParams.get('day')||now;
   if(!validDay(day))bad('Data inválida.');
-  const [shop,services,hours,bookings]=await Promise.all([
+  const barberParam=url.searchParams.get('barber');
+  let barber=null;
+  if(barberParam!==null){
+    if(!int(Number(barberParam),1,1e9))bad('Barbeiro inválido.');
+    barber=Number(barberParam);
+  }
+  const [shop,services,hours,bookings,barbers]=await Promise.all([
     one(db,'SELECT * FROM shop WHERE id=1'),rows(db,'SELECT * FROM services ORDER BY id'),
-    rows(db,'SELECT * FROM hours ORDER BY weekday'),
-    rows(db,'SELECT id,day,start_min,end_min,kind,service_name,customer,phone,payment,cents,status,received,reminder_state,reminder_version FROM bookings WHERE day=? ORDER BY start_min,created_at',day)]);
+    rows(db,'SELECT * FROM hours WHERE barber_id=? ORDER BY weekday',barber??1),
+    rows(db,`SELECT id,barber_id,code,day,start_min,end_min,kind,service_name,customer,phone,payment,cents,status,received,reminder_state,reminder_version
+      FROM bookings WHERE day=?${barber!==null?' AND barber_id=?':''} ORDER BY start_min,created_at`,...(barber!==null?[day,barber]:[day])),
+    rows(db,'SELECT * FROM barbers ORDER BY id')]);
   let received=0,receivable=0;
   for(const b of bookings) if(b.kind==='booking'&&b.status==='active') b.received?received+=b.cents:receivable+=b.cents;
-  return {shop,services,hours,bookings,day,today:now,received,receivable,reminderChannels:configuredChannels(env)};
+  return {shop,services,hours,bookings,barbers,day,today:now,received,receivable,reminderChannels:configuredChannels(env)};
 }
 async function adminAction(db,req,path,env){
   const b=await body(req);
@@ -162,10 +232,16 @@ async function adminAction(db,req,path,env){
     const name=line(b.name,70);
     if(name.length<2||name.length>70||!int(b.minutes,15,180)||b.minutes%15||!int(b.cents,0,9999999)||
       typeof b.active!=='boolean'||(b.id!==null&&!int(b.id,1,1e9)))bad('Preencha nome, preço e duração em múltiplos de 15 minutos.');
-    if(b.id===null)await run(db,'INSERT INTO services(name,minutes,cents,active) VALUES (?,?,?,?)',name,b.minutes,b.cents,+b.active);
-    else if(!(await run(db,'UPDATE services SET name=?,minutes=?,cents=?,active=? WHERE id=?',name,b.minutes,b.cents,+b.active,b.id)).meta.changes)bad('Serviço não encontrado.',404);
+    let barberId=b.barberId;
+    if(barberId!==undefined){
+      if(!int(barberId,1,1e9)||!(await one(db,'SELECT id FROM barbers WHERE id=?',barberId)))bad('Barbeiro não encontrado.',404);
+    }
+    if(b.id===null)await run(db,'INSERT INTO services(barber_id,name,minutes,cents,active) VALUES (?,?,?,?,?)',barberId??1,name,b.minutes,b.cents,+b.active);
+    else if(!(await run(db,'UPDATE services SET name=?,minutes=?,cents=?,active=?,barber_id=COALESCE(?,barber_id) WHERE id=?',name,b.minutes,b.cents,+b.active,barberId??null,b.id)).meta.changes)bad('Serviço não encontrado.',404);
   }else if(path==='/api/admin/hours'){
     if(!Array.isArray(b.hours)||b.hours.length!==7||b.hours.some(h=>!h||typeof h!=='object')||new Set(b.hours.map(h=>h.weekday)).size!==7)bad('Preencha os sete dias.');
+    const barberId=b.barberId===undefined?1:b.barberId;
+    if(!int(barberId,1,1e9)||!(await one(db,'SELECT id FROM barbers WHERE id=?',barberId)))bad('Barbeiro não encontrado.',404);
     const updates=b.hours.map(h=>{
       const start=minute(h.start),end=minute(h.end),bs=h.breakStart===''?null:minute(h.breakStart),be=h.breakEnd===''?null:minute(h.breakEnd);
       if(!int(h.weekday,0,6)||typeof h.opened!=='boolean'||!int(start,0,1439)||!int(end,start+1,1440)||
@@ -177,20 +253,34 @@ async function adminAction(db,req,path,env){
     const now=today();
     const saved=await run(db,`WITH proposed(day,opened,start_min,end_min,break_start,break_end) AS
       (VALUES ${updates.map(()=>'(?,?,?,?,?,?)').join(',')})
-      UPDATE hours SET opened=p.opened,start_min=p.start_min,end_min=p.end_min,
-        break_start=p.break_start,break_end=p.break_end
-      FROM proposed p WHERE hours.weekday=p.day AND NOT EXISTS (
+      INSERT INTO hours(barber_id,weekday,opened,start_min,end_min,break_start,break_end)
+      SELECT ?,p.day,p.opened,p.start_min,p.end_min,p.break_start,p.break_end FROM proposed p
+      WHERE NOT EXISTS (
         SELECT 1 FROM bookings b JOIN proposed q ON q.day=CAST(strftime('%w',b.day) AS INTEGER)
-        WHERE b.day>=? AND (b.day>? OR b.end_min>?) AND b.status='active' AND b.kind='booking'
+        WHERE b.barber_id=? AND b.day>=? AND (b.day>? OR b.end_min>?) AND b.status='active' AND b.kind='booking'
         AND (q.opened=0 OR b.start_min<q.start_min OR b.end_min>q.end_min OR
           (q.break_start IS NOT NULL AND b.start_min<q.break_end AND b.end_min>q.break_start))
-      )`,...updates.flat(),now.day,now.day,now.min);
+      )
+      ON CONFLICT(barber_id,weekday) DO UPDATE SET opened=excluded.opened,start_min=excluded.start_min,
+        end_min=excluded.end_min,break_start=excluded.break_start,break_end=excluded.break_end`,
+      ...updates.flat(),barberId,barberId,now.day,now.day,now.min);
     if(saved.meta.changes!==7)bad('O novo expediente entra em conflito com um corte confirmado. Remarque ou cancele o agendamento antes de salvar.',409);
   }else if(path==='/api/admin/block'){
     const now=today(),start=b.start,end=b.end,name=line(b.name,70)||'Bloqueio';
     if(!int(start,0,1439)||!int(end,start+1,1440)||!upcoming(b.day,start,now)||name.length>70)bad('Informe um período futuro válido.');
-    await run(db,`INSERT INTO bookings(id,day,start_min,end_min,kind,service_name,customer,payment,cents,created_at)
-      VALUES (?,?,?,?,'block',?,'','none',0,?)`,crypto.randomUUID(),b.day,start,end,name,Date.now());
+    const barberId=b.barberId===undefined?1:b.barberId;
+    if(!int(barberId,1,1e9)||!(await one(db,'SELECT id FROM barbers WHERE id=? AND active=1',barberId)))bad('Barbeiro não encontrado.',404);
+    await run(db,`INSERT INTO bookings(id,barber_id,code,day,start_min,end_min,kind,service_name,customer,payment,cents,created_at)
+      VALUES (?,?,?,?,?,?,'block',?,'','none',0,?)`,crypto.randomUUID(),barberId,bookingCode(),b.day,start,end,name,Date.now());
+  }else if(path==='/api/admin/status'||path==='/api/admin/complete'||path==='/api/admin/no-show'){
+    if(typeof b.id!=='string'||!/^[-\da-f]{36}$/.test(b.id))bad('Identificador inválido.');
+    const next=path==='/api/admin/status'?b.status:path==='/api/admin/complete'?'completed':'no_show';
+    if(!['completed','no_show'].includes(next))bad('Status inválido.');
+    const old=await one(db,"SELECT * FROM bookings WHERE id=? AND status='active'",b.id);
+    if(!old)bad('Item não encontrado ou cancelado.',404);
+    if(old.kind!=='booking')bad('Status inválido para bloqueio.');
+    const q=await run(db,"UPDATE bookings SET status=?,reminder_state=CASE WHEN reminder_state IN ('pending','sending','skipped','failed') THEN 'cancelled' ELSE reminder_state END,reminder_email=NULL,reminder_version=reminder_version+1 WHERE id=? AND status='active'",next,b.id);
+    if(!q.meta.changes)bad('A agenda mudou. Atualize e tente novamente.',409);
   }else if(['/api/admin/cancel','/api/admin/received','/api/admin/move'].includes(path)){
     if(typeof b.id!=='string'||!/^[-\da-f]{36}$/.test(b.id))bad('Identificador inválido.');
     const old=await one(db,"SELECT * FROM bookings WHERE id=? AND status='active'",b.id);
@@ -208,7 +298,7 @@ async function adminAction(db,req,path,env){
       if(b.version!==undefined && b.version!==old.reminder_version)
         bad('A reserva mudou em outra sessão. Feche a edição e atualize a agenda.',409);
       const len=old.end_min-old.start_min, end=b.start+len;
-      await checkSlot(db,b.day,b.start,len,true);
+      await checkSlot(db,b.day,b.start,len,true,old.barber_id);
       if(b.day===old.day&&b.start===old.start_min)return json({ok:true});
       const due=reminderAt(b.day,b.start);
       q=await run(db,`UPDATE bookings SET day=?,start_min=?,end_min=?,
@@ -218,7 +308,7 @@ async function adminAction(db,req,path,env){
         WHEN ? IS NULL THEN 'skipped' ELSE 'pending' END,
       reminder_version=reminder_version+1,reminder_claimed_at=NULL,reminder_sent_at=NULL
       WHERE id=? AND status='active' AND reminder_version=? AND EXISTS (
-      SELECT 1 FROM hours h WHERE h.weekday=? AND h.opened=1 AND h.start_min<=? AND h.end_min>=?
+      SELECT 1 FROM hours h WHERE h.barber_id=bookings.barber_id AND h.weekday=? AND h.opened=1 AND h.start_min<=? AND h.end_min>=?
       AND (h.break_start IS NULL OR h.break_start>=? OR h.break_end<=?))`,
       b.day,b.start,end,due,due,b.id,old.reminder_version,weekday(b.day),b.start,end,end,b.start);
     }
@@ -237,7 +327,7 @@ async function fetchHandler(req,env){
       for(const [k,v] of Object.entries(pageHeaders))headers.set(k,v);
       return new Response(resp.body,{status:resp.status,headers});
     }
-    if(m==='POST' && req.headers.get('origin')!==url.origin)bad('Origem não permitida.',403);
+    if(m==='POST' && !sameOrigin(req,effectiveOrigin(req,url,env)))bad('Origem não permitida.',403);
     const db=env.DB;
     if(m==='GET'&&path==='/api/public')return json({...await publicShop(db,env),today:today().day});
     if(m==='GET'&&path==='/api/slots')return json(await availability(db,url));
@@ -252,13 +342,13 @@ async function fetchHandler(req,env){
       if(typeof b.key!=='string'||b.key.length>256||!eq(await sign(env.ADMIN_KEY,b.key),await sign(env.ADMIN_KEY,env.ADMIN_KEY)))
         bad('Chave incorreta.',401);
       const v=String(Math.floor(Date.now()/1000)+43200)+'.'+crypto.randomUUID();
-      return json({ok:true},200,{'Set-Cookie':cookie(req,v+'.'+await sign(env.ADMIN_KEY,'session:'+v),43200)});
+      return json({ok:true},200,{'Set-Cookie':cookie(req,v+'.'+await sign(env.ADMIN_KEY,'session:'+v),43200,env)});
     }
     if(path.startsWith('/api/admin/')){
       if(m==='GET'&&path==='/api/admin/session')return json({signedIn:await signedIn(req,env)});
       if(!await signedIn(req,env))bad('Entre no painel para continuar.',401);
       if(m==='GET'&&path==='/api/admin/data')return json(await adminSnapshot(db,url,env));
-      if(m==='POST'&&path==='/api/admin/logout')return json({ok:true},200,{'Set-Cookie':cookie(req,'',0)});
+      if(m==='POST'&&path==='/api/admin/logout')return json({ok:true},200,{'Set-Cookie':cookie(req,'',0,env)});
       if(m==='POST')return await adminAction(db,req,path,env);
     }
     bad('Página não encontrada.',404);

@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {Miniflare,convertV4MiniflareOptions,Log,LogLevel} from 'miniflare';
 import {processReminders,bookingTime} from '../src/reminders.mjs';
 import {today,addDays,weekday} from '../src/time.mjs';
-const key='piloto-local-chave-de-teste-2026';
+const key='chave-cloudflare-teste-local-2026';
 const emailCfg={REMINDER_EMAIL_URL:'https://script.google.com/macros/s/FICTICIO/exec',REMINDER_EMAIL_SECRET:'segredo-ficticio-estavel-de-teste'};
 const id='00000000-0000-0000-0000-000000000002';
 // Evita baixar metadados remotos de Request.cf: este ensaio é local.
@@ -17,9 +17,9 @@ const mf=new Miniflare(convertV4MiniflareOptions({cf:false,log:new Log(LogLevel.
 }]}));
 try{
   const db=await mf.getD1Database('DB');
-  for(const m of ['0001_initial.sql','0002_reminders.sql']){
+  for(const m of ['0001_initial.sql','0002_reminders.sql','0003_barbers.sql']){
     const sql=readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8');
-    for(const statement of sql.trim().split(/;\s*\n(?=CREATE|INSERT|ALTER)/i))await db.prepare(statement).run();
+    for(const statement of sql.trim().split(/;\s*\n(?=(?:CREATE|INSERT|ALTER|DROP|UPDATE|DELETE|PRAGMA)\b)/i))await db.prepare(statement).run();
   }
   const target=await mf.getWorker('agenda-barbearia');
   const origin='http://localhost';

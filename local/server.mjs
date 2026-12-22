@@ -7,18 +7,58 @@ import {existsSync,mkdirSync,readFileSync,promises as fs} from 'node:fs';
 import {resolve,dirname,extname,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import worker from '../src/worker.mjs';
-const migrationFiles=['0001_initial.sql','0002_reminders.sql'];
+export const migrationFiles=['0001_initial.sql','0002_reminders.sql','0003_barbers.sql'];
 const root = fileURLToPath(new URL('../public',import.meta.url));
 const types = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.mjs':'text/javascript; charset=utf-8'};
 export const demoKey = 'piloto-local-chave-de-teste-2026';
+export const localConfigKeys=['PUBLIC_ORIGIN','TRUST_PROXY','REMINDER_EMAIL_URL','REMINDER_EMAIL_SECRET','REMINDER_WHATSAPP_ENABLED',
+  'WHATSAPP_PHONE_NUMBER_ID','WHATSAPP_ACCESS_TOKEN','WHATSAPP_TEMPLATE_NAME','WHATSAPP_API_VERSION'];
+export const trustProxy = value=>value===true||value===1||(typeof value==='string'&&['true','1'].includes(value.trim().toLowerCase()));
+// A chave fixa da demo local nunca pode ser promovida a chave de produção.
+export function productionAdminKey(value,demo=demoKey){
+  return typeof value==='string'&&value.length>=24&&value!==demo?value:null;
+}
+function parseEnv(text){
+  const out={};
+  for(const raw of String(text).replace(/^\uFEFF/,'').split(/\r?\n/)){
+    const line=raw.trim();
+    if(!line||line.startsWith('#'))continue;
+    const m=line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if(!m)continue;
+    const key=m[1]; let value=m[2].trim();
+    if(value.startsWith('"')){
+      const end=value.lastIndexOf('"');
+      if(end>0){
+        value=value.slice(1,end).replace(/\\([nrt"\\])/g,(_,c)=>({n:'\n',r:'\r',t:'\t','"':'"','\\':'\\'}[c]));
+      }
+    }else if(value.startsWith("'")){
+      const end=value.lastIndexOf("'");
+      if(end>0)value=value.slice(1,end);
+    }else{
+      value=value.replace(/\s+#.*$/,'').trim();
+    }
+    out[key]=value;
+  }
+  return out;
+}
+export function loadEnvFile(file=fileURLToPath(new URL('../.env',import.meta.url)),target=process.env){
+  if(!existsSync(file))return {};
+  const values=parseEnv(readFileSync(file,'utf8'));
+  for(const [key,value] of Object.entries(values)){
+    if(!Object.hasOwn(target,key))target[key]=value;
+  }
+  return values;
+}
 export function sqliteBinding(file=':memory:'){
   const sql=new DatabaseSync(file);
   sql.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
+  const tables=()=>sql.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(x=>x.name);
   const cols=()=>sql.prepare("PRAGMA table_info(shop)").all().map(x=>x.name);
-  const current=cols().includes('reminder_channel')?2:cols().length?1:0;
+  const names=tables();
+  const current=names.includes('barbers')?3:cols().includes('reminder_channel')?2:cols().length?1:0;
   for(const name of migrationFiles.slice(current)){
     const schema=readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8');
-    sql.exec('BEGIN');try{sql.exec(schema);sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}
+    sql.exec('BEGIN IMMEDIATE');try{sql.exec(schema);sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}
   }
   function prep(query,args=[]){
     const run=()=>{const r=sql.prepare(query).run(...args);return {meta:{changes:Number(r.changes)}}};
@@ -28,16 +68,17 @@ export function sqliteBinding(file=':memory:'){
   return {
     prepare:prep,sql,
     batch:async statements=>{
-      sql.exec('BEGIN');
+      sql.exec('BEGIN IMMEDIATE');
       try{const r=statements.map(s=>s.$run());sql.exec('COMMIT');return r}
       catch(e){sql.exec('ROLLBACK');throw e}
     }
   };
 }
 export function localApp({file=':memory:',key=demoKey,demo=true,config={}}={}){
+  if(!demo&&key===demoKey)throw new Error('A chave demo fixa não pode ser usada em produção. Defina uma ADMIN_KEY própria.');
   const DB=sqliteBinding(file);
   if(demo)DB.sql.prepare("UPDATE shop SET whatsapp='5500000000000' WHERE whatsapp=''").run();
-  const env={DB,ADMIN_KEY:key,...config,ASSETS:{fetch:async req=>{
+  const env={DB,ADMIN_KEY:key,...(demo&&key===demoKey?{ALLOW_DEMO_KEY:'true'}:{}),...config,ASSETS:{fetch:async req=>{
     let pathname;
     try{pathname=decodeURIComponent(new URL(req.url).pathname)}catch{return new Response('Página não encontrada',{status:404})}
     const f=resolve(root,'.'+pathname);
@@ -47,9 +88,18 @@ export function localApp({file=':memory:',key=demoKey,demo=true,config={}}={}){
   }}};
   const server=createServer(async (inc,out)=>{
     try{
-      const method=inc.method, headers={...inc.headers,'CF-Connecting-IP':inc.socket.remoteAddress||'local'};
+      const method=inc.method;
+      const remote=inc.socket.remoteAddress||'local';
+      const trusted=trustProxy(env.TRUST_PROXY);
+      const headers={...inc.headers};
+      delete headers['cf-connecting-ip'];
+      if(!trusted){
+        delete headers['x-forwarded-for'];delete headers['x-forwarded-proto'];delete headers['x-forwarded-host'];
+      }
+      const forwardedFor=trusted?String(inc.headers['x-forwarded-for']||'').split(',')[0].trim().slice(0,128):'';
+      headers['cf-connecting-ip']=forwardedFor||remote;
       const body=['GET','HEAD'].includes(method)?undefined:Readable.toWeb(inc);
-      const req=new Request('http://'+inc.headers.host+inc.url,{method,headers,body,...(body?{duplex:'half'}:{})});
+      const req=new Request('http://'+(inc.headers.host||'127.0.0.1')+inc.url,{method,headers,body,...(body?{duplex:'half'}:{})});
       const r=await worker.fetch(req,env);
       out.writeHead(r.status,Object.fromEntries(r.headers));
       if(r.body)Readable.fromWeb(r.body).pipe(out);else out.end();
@@ -59,9 +109,21 @@ export function localApp({file=':memory:',key=demoKey,demo=true,config={}}={}){
     close(){return new Promise(r=>{server.close(()=>{DB.sql.close();r()});server.closeAllConnections()})}};
 }
 if(process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
+  loadEnvFile();
   const file=fileURLToPath(new URL('./data/demo.sqlite',import.meta.url));
   if(!existsSync(dirname(file)))mkdirSync(dirname(file),{recursive:true});
   const pi=process.argv.indexOf('--port');
-  const app=localApp({file});const url=await app.listen(Number(pi>=0?process.argv[pi+1]:process.env.PORT)||8787);
-  console.log('Agenda de TESTE: '+url+'\nPainel: '+url+'/painel\nChave local: '+demoKey+'\nUse somente dados fictícios; o número WhatsApp da demo não recebe mensagens.');
+  const rawKey=typeof process.env.ADMIN_KEY==='string'?process.env.ADMIN_KEY.trim():'';
+  const envKey=rawKey?productionAdminKey(rawKey):null;
+  if(rawKey&&!envKey){
+    console.error('ADMIN_KEY inválida: use uma chave única com pelo menos 24 caracteres e diferente da chave demo fixa.');
+    process.exit(1);
+  }
+  const config={};
+  for(const k of localConfigKeys)if(process.env[k]!==undefined)config[k]=process.env[k];
+  const app=localApp({file,key:envKey||demoKey,demo:!envKey,config});
+  const url=await app.listen(Number(pi>=0?process.argv[pi+1]:process.env.PORT)||8787);
+  console.log('Agenda de TESTE: '+url+'\nPainel: '+url+'/painel\n'+
+    (envKey?'Chave do painel carregada do .env.':'Chave local: '+demoKey)+
+    '\nUse somente dados fictícios; o número WhatsApp da demo não recebe mensagens.');
 }

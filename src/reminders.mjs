@@ -8,14 +8,26 @@ export const reminderAt = (day,start,now=Date.now())=>{
   // Uma reserva feita exatamente 60 min antes ainda está no prazo.
   return Number.isFinite(due)&&due>=now ? due : null;
 };
-function emailUrl(v){
+export function emailUrl(v){
   try{
-    const u=new URL(v);
+    const u=new URL(typeof v==='string'?v.trim():v);
     return u.protocol==='https:'&&u.host==='script.google.com'&&u.username===''&&u.password===''&&
       /^\/macros\/s\/[\w-]+\/exec$/.test(u.pathname)&&!u.search&&!u.hash?u.href:null;
   }catch{return null}
 }
-export const emailAddress=v=>typeof v==='string'&&v.length<=160&&/^[A-Za-z0-9.!#$%&'*+\/=?^_{}|~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(v)?v:null;
+export const emailAddress=v=>{
+  if(typeof v!=='string'||v.length>160||/[\s\u0000-\u001f\u007f]/.test(v))return null;
+  const at=v.indexOf('@');
+  if(at<1||at!==v.lastIndexOf('@'))return null;
+  const local=v.slice(0,at),domain=v.slice(at+1);
+  if(local.length>64||local.startsWith('.')||local.endsWith('.')||local.includes('..')||
+    !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/.test(local))return null;
+  if(domain.length>253)return null;
+  const labels=domain.split('.');
+  if(labels.length<2||labels.some(l=>l.length<1||l.length>63||!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(l)))return null;
+  if(/^\d+$/.test(labels.at(-1)))return null;
+  return v;
+};
 export const waNumber=v=>typeof v==='string'&&/^(?:55)?[1-9]\d\d{8,9}$/.test(v)?(v.length<12?'55'+v:v):null;
 export function configuredChannels(env){
   const out=[];
