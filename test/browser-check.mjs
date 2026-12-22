@@ -36,9 +36,12 @@ try{
   await win.getByText('Seu corte está marcado.').waitFor();
   await lose.getByText(/período acabou de ficar indisponível/).waitFor();
   assert.equal(await lose.getByRole('button',{name:'10:00',exact:true}).count(),0);
-  const link=await win.getByRole('link',{name:'Enviar resumo ao barbeiro'}).getAttribute('href');
-  assert.match(decodeURIComponent(link),/wa\.me\/.+Corte adulto.*10:00.*Pix/);
-  const [download]=await Promise.all([win.waitForEvent('download'),win.getByRole('button',{name:'Adicionar à agenda do celular'}).click()]);
+  const link=await win.getByRole('link',{name:'Confirmar no WhatsApp'}).getAttribute('href');
+  const waText=decodeURIComponent(link);
+  assert.match(waText,/wa\.me\/.+BRB-.*Corte adulto.*Barbeiro principal.*10:00.*35,00.*Pix/);
+  assert.equal(await win.locator('#booking-code').textContent().then(c=>/^BRB-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/.test(c)),true);
+  assert.equal(await win.getByRole('link',{name:'Consultar / cancelar minha reserva'}).getAttribute('href'),'/minha-reserva');
+  const [download]=await Promise.all([win.waitForEvent('download'),win.getByRole('button',{name:/Adicionar à agenda do celular/}).click()]);
   const ics=await readFile(await download.path(),'utf8');
   assert.match(ics,/TRIGGER:-PT1H/);
   assert.match(ics,new RegExp('DTSTART:'+day.replaceAll('-','')+'T130000Z'));

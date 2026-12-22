@@ -75,3 +75,23 @@ dialog::backdrop{background:#0e2119a0}
 @media(max-width:510px){.card{padding:16px}.hero{padding-top:32px}.service-grid,.setup-grid{grid-template-columns:1fr}.primary,.secondary{padding-inline:10px}.toplink{font-size:.73rem}.brand{font-size:.63rem}.days{gap:4px}}
 
 .reminder-box{background:var(--soft);border:1px solid var(--edge);border-radius:12px;padding:11px;display:grid;gap:8px}
+.topnav{display:flex;align-items:center;justify-content:flex-end;gap:14px;flex-wrap:wrap}
+.summary-sticky{position:sticky;top:0;z-index:5;background:var(--panel);border:1px solid var(--edge);border-radius:var(--radius);padding:13px 18px;margin-bottom:14px;box-shadow:0 4px 16px #21301d14}
+.summary-sticky .eyebrow{margin-bottom:8px}
+.summary-box{background:var(--soft);border:1px solid var(--edge);border-radius:12px;padding:12px;margin:0 0 12px}
+.summary-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:8px 14px;margin:0}
+.summary-list div{min-width:0}
+.summary-list dt{font-size:.7rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:750}
+.summary-list dd{margin:2px 0 0;font-weight:700;overflow-wrap:anywhere}
+.barber{justify-content:center;text-align:center}
+.slot.nearest,.day.nearest-day{background:#f4f8d8;border-color:#7d9a4e;box-shadow:0 0 0 2px #d9e796}
+.day.has-slots small{color:var(--green)}
+.code-box{display:flex;flex-direction:column;align-items:flex-start;gap:8px;background:#111d18;color:#fff;border-radius:16px;padding:18px}
+.code-label{font-size:.72rem;letter-spacing:.12em;text-transform:uppercase;color:#cfe0b8;font-weight:750}
+.booking-code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:clamp(1.7rem,7vw,2.4rem);letter-spacing:.06em;line-height:1.1;overflow-wrap:anywhere}
+.code-box .secondary{background:var(--lime);border-color:var(--lime);color:#111d18}
+.offscreen{position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0}
+.result-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.status-cancelled{background:var(--badbg);color:var(--bad)}
+.status-completed,.status-no_show{background:#e8e8f4;color:#33335d}
+@media(max-width:510px){.topnav{gap:10px}.summary-sticky{padding:11px 13px;top:0}.summary-list{grid-template-columns:repeat(2,minmax(0,1fr))}}

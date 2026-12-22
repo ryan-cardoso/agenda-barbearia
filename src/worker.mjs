@@ -10,8 +10,8 @@ const codeAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const te = new TextEncoder();
 const hx = a => [...new Uint8Array(a)].map(v=>v.toString(16).padStart(2,'0')).join('');
 const json = (v,status=200,headers={})=>new Response(JSON.stringify(v),{status,headers:{...apiHeaders,...headers}});
-class Problem extends Error { constructor(status,msg){super(msg); this.status=status} }
-const bad = (msg,status=400)=>{throw new Problem(status,msg)};
+class Problem extends Error { constructor(status,msg,code){super(msg); this.status=status; this.code=code} }
+const bad = (msg,status=400,code)=>{throw new Problem(status,msg,code)};
 const stmt=(db,sql,...a)=>db.prepare(sql).bind(...a);
 const rows=async (db,sql,...a)=>(await stmt(db,sql,...a).all()).results;
 const one=(db,sql,...a)=>stmt(db,sql,...a).first();
@@ -119,14 +119,15 @@ async function checkSlot(db,day,start,minutes,internal=false,barberId=1) {
     bad('Escolha um horário futuro dentro dos próximos 28 dias.');
   const h=await one(db,'SELECT * FROM hours WHERE barber_id=? AND weekday=?',barberId,weekday(day));
   if(!fits(h,start,start+minutes) || (!internal && (start-h.start_min)%15!==0))
-    bad('O serviço não cabe nesse horário. Escolha outro.',409);
+    bad('O serviço não cabe nesse horário. Escolha outro.',409,'slot_conflict');
 }
 async function availability(db,url){
-  const id=Number(url.searchParams.get('service')), from=url.searchParams.get('from'), now=today();
+  const serviceParam=url.searchParams.get('service')??url.searchParams.get('serviceId');
+  const id=Number(serviceParam), from=url.searchParams.get('from'), now=today();
   if(!int(id,1,1e9)||!validDay(from)||from<now.day||from>addDays(now.day,28)) bad('Semana ou serviço inválido.');
   const service=await one(db,'SELECT minutes,barber_id FROM services WHERE id=? AND active=1',id);
   if(!service)bad('Esse serviço não está disponível.',404);
-  const requested=url.searchParams.get('barber');
+  const requested=url.searchParams.get('barber')??url.searchParams.get('barberId');
   if(requested!==null && !int(Number(requested),1,1e9))bad('Barbeiro inválido.');
   const barberId=requested!==null?Number(requested):service.barber_id;
   const barber=await one(db,'SELECT id FROM barbers WHERE id=? AND active=1',barberId);
@@ -155,9 +156,9 @@ function getBookingInput(b,internal=false) {
 async function book(db,b,env,internal=false){
   const v=getBookingInput(b,internal);
   const s=await one(db,'SELECT id,name,minutes,cents,barber_id FROM services WHERE id=? AND active=1',b.serviceId);
-  if(!s)bad('Serviço indisponível.',409);
+  if(!s)bad('Serviço indisponível.',409,'service_changed');
   if(!internal && ((b.quoteCents!==undefined && b.quoteCents!==s.cents) || (b.quoteMinutes!==undefined && b.quoteMinutes!==s.minutes)))
-    bad('O serviço mudou. Confira o preço ou a duração e escolha um horário novamente.',409);
+    bad('O serviço mudou. Confira o preço ou a duração e escolha um horário novamente.',409,'service_changed');
   let barberId=s.barber_id;
   if(b.barberId!==undefined && b.barberId!==null){
     if(!int(b.barberId,1,1e9))bad('Barbeiro inválido.');
@@ -169,7 +170,7 @@ async function book(db,b,env,internal=false){
   const cfg=await one(db,'SELECT reminder_channel FROM shop WHERE id=1');
   let reminder;
   try{reminder=chooseReminder(internal?null:b.reminder,cfg.reminder_channel,env,v.phone,v.day,v.start)}
-  catch(e){bad(e.message,e instanceof ReminderChannelChanged?409:400)}
+  catch(e){bad(e.message,e instanceof ReminderChannelChanged?409:400,e instanceof ReminderChannelChanged?'service_changed':undefined)}
   // Validate settings again inside the write to avoid using a stale schedule or service.
   let id,code,q;
   for(let attempt=0;attempt<6;attempt++){
@@ -190,10 +191,11 @@ async function book(db,b,env,internal=false){
     }
     break;
   }
-  if(!q?.meta.changes)bad('A agenda mudou. Escolha novamente.',409);
+  if(!q?.meta.changes)bad('A agenda mudou. Escolha novamente.',409,'slot_conflict');
   const snapshot=await one(db,'SELECT service_name,cents FROM bookings WHERE id=?',id);
   const shop=await one(db,'SELECT name,address,whatsapp FROM shop WHERE id=1');
-  return {id,barberId,code,day:v.day,start:v.start,end:v.start+s.minutes,name:v.name,service:snapshot.service_name,cents:snapshot.cents,payment:v.payment,shop,reminder:{state:reminder.state,channel:reminder.channel}};
+  const barberRow=await one(db,'SELECT name FROM barbers WHERE id=?',barberId);
+  return {id,barberId,barberName:barberRow?.name||'',code,day:v.day,start:v.start,end:v.start+s.minutes,name:v.name,service:snapshot.service_name,cents:snapshot.cents,payment:v.payment,shop,reminder:{state:reminder.state,channel:reminder.channel}};
 }
 async function adminSnapshot(db,url,env){
   const now=today().day, day=url.searchParams.get('day')||now;
@@ -316,12 +318,40 @@ async function adminAction(db,req,path,env){
   }else bad('Ação não encontrada.',404);
   return json({ok:true});
 }
+const bookingCodePattern=/^BRB-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+const LOOKUP_GENERIC='Reserva não encontrada. Confira o código e o telefone.';
+const canonicalPhone=v=>{
+  const d=phoneDigits(typeof v==='string'?v:'');
+  return (d.length===12||d.length===13)&&d.startsWith('55')?d.slice(2):d;
+};
+async function samePhone(env,stored,input){
+  // Compara HMACs de tamanho fixo em tempo constante, sem guardar o telefone na URL.
+  const a=await sign(env.ADMIN_KEY,'phone:'+canonicalPhone(stored));
+  const b=await sign(env.ADMIN_KEY,'phone:'+canonicalPhone(input));
+  return eq(a,b);
+}
+const OWN_BOOKING_SELECT=`SELECT b.id,b.barber_id,b.code,b.day,b.start_min,b.end_min,b.service_name,b.customer,b.phone,b.cents,b.status,b.kind,br.name AS barber_name
+  FROM bookings b LEFT JOIN barbers br ON br.id=b.barber_id`;
+async function findOwnBooking(db,env,b){
+  const code=typeof b.code==='string'?b.code.trim().toUpperCase():'';
+  const phone=canonicalPhone(typeof b.phone==='string'?b.phone:'');
+  const row=code?await one(db,`${OWN_BOOKING_SELECT} WHERE b.code=? AND b.kind='booking'`,code):null;
+  const same=await samePhone(env,row?.phone??'',phone);
+  if(!row||!same||phone.length<10||phone.length>15||!bookingCodePattern.test(code))return null;
+  return row;
+}
+function publicBooking(row){
+  const first=(String(row.customer??'').trim().split(/\s+/)[0]||'').slice(0,40);
+  return {code:row.code,service:row.service_name,barber:row.barber_name||'',day:row.day,start:row.start_min,
+    end:row.end_min,status:row.status,cents:row.cents,name:first};
+}
 async function fetchHandler(req,env){
   const url=new URL(req.url), path=url.pathname, m=req.method;
   try{
     if(!path.startsWith('/api/')){
       if(!['GET','HEAD'].includes(m))return new Response('Método não permitido',{status:405});
-      const dest=path==='/'?'/index.html':path==='/painel'||path==='/painel/'?'/painel.html':path;
+      const dest=path==='/'?'/index.html':path==='/painel'||path==='/painel/'?'/painel.html':
+        path==='/minha-reserva'||path==='/minha-reserva/'?'/minha-reserva.html':path;
       const resp=await env.ASSETS.fetch(new Request(new URL(dest,url),req));
       const headers=new Headers(resp.headers);
       for(const [k,v] of Object.entries(pageHeaders))headers.set(k,v);
@@ -335,6 +365,25 @@ async function fetchHandler(req,env){
       const b=await body(req);
       await bump(db,env,req,'book',16,3600);
       return json(await book(db,b,env),201);
+    }
+    if(path==='/api/booking/lookup'||path==='/api/booking/cancel'||path.startsWith('/api/booking/')){
+      if(m!=='POST')bad('Método não permitido.',405);
+      const isLookup=path==='/api/booking/lookup', isCancel=path==='/api/booking/cancel';
+      if(!isLookup&&!isCancel)bad('Página não encontrada.',404);
+      const b=await body(req);
+      // Limites próprios: tentativas inválidas de código+telefone não podem virar força bruta.
+      await bump(db,env,req,isLookup?'lookup':'cancel',isLookup?10:6,900);
+      const row=await findOwnBooking(db,env,b);
+      if(!row)bad(LOOKUP_GENERIC,404);
+      if(isLookup)return json({booking:publicBooking(row)});
+      if(row.status!=='active')return json({error:'Esta reserva não pode mais ser cancelada.',code:'not_active',booking:publicBooking(row)},409);
+      const q=await run(db,`UPDATE bookings SET status='cancelled',
+        reminder_state=CASE WHEN reminder_state IN ('pending','sending','skipped','failed') THEN 'cancelled' ELSE reminder_state END,
+        reminder_email=NULL,reminder_version=reminder_version+1
+        WHERE id=? AND status='active' AND kind='booking'`,row.id);
+      if(!q.meta.changes)bad('A agenda mudou. Consulte a reserva novamente.',409,'not_active');
+      const updated=await one(db,`${OWN_BOOKING_SELECT} WHERE b.id=?`,row.id);
+      return json({ok:true,booking:publicBooking(updated)});
     }
     if(m==='POST'&&path==='/api/admin/login'){
       const b=await body(req);
@@ -353,8 +402,8 @@ async function fetchHandler(req,env){
     }
     bad('Página não encontrada.',404);
   }catch(e){
-    if(e instanceof Problem)return json({error:e.message},e.status);
-    if(String(e).includes('slot_unavailable'))return json({error:'Esse período acabou de ficar indisponível. Escolha outro horário.'},409);
+    if(e instanceof Problem)return json({error:e.message,...(e.code?{code:e.code}:{})},e.status);
+    if(String(e).includes('slot_unavailable'))return json({error:'Esse período acabou de ficar indisponível. Escolha outro horário.',code:'slot_conflict'},409);
     console.error('Erro interno no Worker',e?.name||'Error');
     return json({error:'Não foi possível concluir agora. Tente novamente.'},500);
   }

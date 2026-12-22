@@ -1,0 +1,20 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111d18"><meta name="description" content="Consulte ou cancele sua reserva usando o código e o telefone informados.">
+<title>Minha reserva | Agenda da Barbearia</title><link rel="stylesheet" href="/styles.css"><script type="module" src="/minha-reserva.mjs"></script></head>
+<body><header class="top"><div class="topwrap"><a class="brand" href="/"><span class="brand-icon" aria-hidden="true">✂</span><span>AGENDA DA BARBEARIA</span></a><nav class="topnav" aria-label="Navegação"><a class="toplink" href="/">Agendar horário</a></nav></div></header>
+<main class="shell"><section class="hero"><p class="eyebrow"><span></span> ÁREA DO CLIENTE</p><h1>Minha reserva.</h1><p>Consulte ou cancele sua reserva com o código <strong>BRB-XXXX-XXXX</strong> e o telefone usados no agendamento.</p></section>
+<div id="lookup-error" role="alert" class="notice error" hidden></div>
+<section class="card" id="lookup-card"><div class="cardheading"><span class="step">01</span><div><h2>Consultar reserva</h2><p>Os dois dados são necessários para proteger sua reserva.</p></div></div>
+<form id="lookup-form" class="stack" autocomplete="off">
+<div class="fields"><label>Código da reserva<input name="code" id="code" placeholder="BRB-XXXX-XXXX" required maxlength="14" autocomplete="off" autocapitalize="characters" spellcheck="false"></label><label>Telefone com DDD<input name="phone" id="phone" type="tel" inputmode="tel" autocomplete="tel" required maxlength="22" placeholder="(73) 99999-9999"></label></div>
+<button class="primary" type="submit">Consultar minha reserva</button>
+</form>
+<p class="helper">Por segurança, o código e o telefone não são colocados no endereço da página nem compartilhados com terceiros.</p></section>
+<section class="card" id="result" hidden aria-live="polite">
+<div class="result-head"><div><p class="eyebrow"><span></span> SUA RESERVA</p><h2 id="booking-title">Reserva</h2></div><span id="booking-status" class="badge">Ativa</span></div>
+<p class="helper">Código: <strong id="booking-code"></strong></p>
+<div id="booking-summary" class="summary-box" aria-label="Dados da reserva"></div>
+<p id="cancel-message" class="notice" role="status" hidden></p>
+<div id="cancel-area" class="stack inlineform"><p class="helper">Ao cancelar, o horário é liberado imediatamente na agenda e os lembretes pendentes são cancelados.</p><button id="cancel-booking" class="secondary" type="button">Cancelar reserva</button></div>
+<a href="/" class="textlink">Fazer outra reserva</a></section>
+<footer>Agendamento online · Horário local da Bahia</footer></main></body></html>
