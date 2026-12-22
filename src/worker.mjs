@@ -1,5 +1,6 @@
 import {configuredChannels,chooseReminder,reminderAt,processReminders,ReminderChannelChanged} from './reminders.mjs';
-import {today,validDay,addDays,weekday,minute,fits,upcoming,overlaps} from './time.mjs';
+import {today,validDay,addDays,weekday,minute,clock,fits,upcoming,overlaps} from './time.mjs';
+import {computeSummary,weekRangeOf,buildCsv,dateLabel,moneyText,whatsAppUrl} from './reports.mjs';
 const apiHeaders = {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const pageHeaders = {
   'Content-Security-Policy':"default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
@@ -197,24 +198,45 @@ async function book(db,b,env,internal=false){
   const barberRow=await one(db,'SELECT name FROM barbers WHERE id=?',barberId);
   return {id,barberId,barberName:barberRow?.name||'',code,day:v.day,start:v.start,end:v.start+s.minutes,name:v.name,service:snapshot.service_name,cents:snapshot.cents,payment:v.payment,shop,reminder:{state:reminder.state,channel:reminder.channel}};
 }
+async function summaryFor(db,from,to,barberFilter=null){
+  const [bookings,barbers,hours]=await Promise.all([
+    rows(db,`SELECT barber_id,day,start_min,end_min,kind,service_name,cents,status,received
+      FROM bookings WHERE day BETWEEN ? AND ? ORDER BY day,start_min,created_at`,from,to),
+    rows(db,'SELECT id,name,active FROM barbers ORDER BY id'),
+    rows(db,'SELECT barber_id,weekday,opened,start_min,end_min,break_start,break_end FROM hours')]);
+  const summary=computeSummary({from,to,bookings,barbers,hours});
+  if(barberFilter!==null)summary.byBarber=summary.byBarber.filter(item=>item.barberId===barberFilter);
+  return summary;
+}
 async function adminSnapshot(db,url,env){
   const now=today().day, day=url.searchParams.get('day')||now;
   if(!validDay(day))bad('Data inválida.');
+  const view=url.searchParams.get('view')==='week'?'week':'day';
   const barberParam=url.searchParams.get('barber');
   let barber=null;
-  if(barberParam!==null){
-    if(!int(Number(barberParam),1,1e9))bad('Barbeiro inválido.');
-    barber=Number(barberParam);
+  if(barberParam!==null&&barberParam!==''){
+    if(barberParam==='all'||barberParam==='todos')barber=null;
+    else if(!int(Number(barberParam),1,1e9))bad('Barbeiro inválido.');
+    else barber=Number(barberParam);
   }
-  const [shop,services,hours,bookings,barbers]=await Promise.all([
+  const week=weekRangeOf(day), from=view==='week'?week.from:day, to=view==='week'?week.to:day;
+  const where=view==='week'?'b.day BETWEEN ? AND ?':'b.day=?';
+  const params=view==='week'?[from,to]:[day];
+  const order=view==='week'?'ORDER BY b.day,b.start_min,b.created_at':'ORDER BY b.start_min,b.created_at';
+  const [shop,services,hours,bookings,barbers,daily,weekly]=await Promise.all([
     one(db,'SELECT * FROM shop WHERE id=1'),rows(db,'SELECT * FROM services ORDER BY id'),
     rows(db,'SELECT * FROM hours WHERE barber_id=? ORDER BY weekday',barber??1),
-    rows(db,`SELECT id,barber_id,code,day,start_min,end_min,kind,service_name,customer,phone,payment,cents,status,received,reminder_state,reminder_version
-      FROM bookings WHERE day=?${barber!==null?' AND barber_id=?':''} ORDER BY start_min,created_at`,...(barber!==null?[day,barber]:[day])),
-    rows(db,'SELECT * FROM barbers ORDER BY id')]);
+    rows(db,`SELECT b.id,b.barber_id,br.name AS barber_name,b.code,b.day,b.start_min,b.end_min,b.kind,b.service_name,
+        b.customer,b.phone,b.payment,b.cents,b.status,b.received,b.reminder_state,b.reminder_version
+      FROM bookings b LEFT JOIN barbers br ON br.id=b.barber_id
+      WHERE ${where}${barber!==null?' AND b.barber_id=?':''} ${order}`,...(barber!==null?[...params,barber]:params)),
+    rows(db,'SELECT * FROM barbers ORDER BY id'),
+    summaryFor(db,day,day,barber),
+    summaryFor(db,week.from,week.to,barber)]);
   let received=0,receivable=0;
   for(const b of bookings) if(b.kind==='booking'&&b.status==='active') b.received?received+=b.cents:receivable+=b.cents;
-  return {shop,services,hours,bookings,barbers,day,today:now,received,receivable,reminderChannels:configuredChannels(env)};
+  return {shop,services,hours,bookings,barbers,day,today:now,received,receivable,reminderChannels:configuredChannels(env),
+    view,barber,weekStart:week.from,weekEnd:week.to,summary:{daily,weekly,day,weekStart:week.from,weekEnd:week.to}};
 }
 async function adminAction(db,req,path,env){
   const b=await body(req);
@@ -230,6 +252,26 @@ async function adminAction(db,req,path,env){
       stmt(db,'UPDATE shop SET reminder_channel=? WHERE id=1',c),
       stmt(db,"UPDATE bookings SET reminder_state='cancelled',reminder_email=NULL,reminder_version=reminder_version+1 WHERE reminder_channel!=? AND reminder_state NOT IN ('none','cancelled','sent')",c)
     ]);
+  }else if(path==='/api/admin/barber'||path==='/api/admin/barbers'){
+    const name=line(b.name,60), updating=b.id!==null&&b.id!==undefined;
+    if(updating&&!int(b.id,1,1e9))bad('Barbeiro inválido.');
+    if(b.active!==undefined&&typeof b.active!=='boolean')bad('Situação do barbeiro inválida.');
+    if(updating){
+      const old=await one(db,'SELECT * FROM barbers WHERE id=?',b.id);
+      if(!old)bad('Barbeiro não encontrado.',404);
+      if(b.name===undefined&&b.active===undefined)bad('Informe o novo nome ou situação do barbeiro.');
+      if(b.name!==undefined&&(name.length<2||name.length>60))bad('Informe um nome de barbeiro com 2 a 60 caracteres.');
+      const newName=b.name===undefined?old.name:name, newActive=b.active===undefined?old.active:+b.active;
+      await run(db,'UPDATE barbers SET name=?,active=? WHERE id=?',newName,newActive,b.id);
+      return json({ok:true,barber:{id:b.id,name:newName,active:newActive}});
+    }
+    if(name.length<2||name.length>60)bad('Informe um nome de barbeiro com 2 a 60 caracteres.');
+    const active=b.active===undefined?true:b.active;
+    const created=await one(db,'INSERT INTO barbers(name,active,created_at) VALUES (?,?,?) RETURNING id',name,+active,Date.now());
+    const source=await one(db,'SELECT id FROM barbers WHERE id<>? ORDER BY id LIMIT 1',created.id);
+    if(source)await run(db,`INSERT INTO hours(barber_id,weekday,opened,start_min,end_min,break_start,break_end)
+      SELECT ?,weekday,opened,start_min,end_min,break_start,break_end FROM hours WHERE barber_id=?`,created.id,source.id);
+    return json({ok:true,barber:{id:Number(created.id),name,active:active?1:0}},201);
   }else if(path==='/api/admin/service'){
     const name=line(b.name,70);
     if(name.length<2||name.length>70||!int(b.minutes,15,180)||b.minutes%15||!int(b.cents,0,9999999)||
@@ -240,6 +282,34 @@ async function adminAction(db,req,path,env){
     }
     if(b.id===null)await run(db,'INSERT INTO services(barber_id,name,minutes,cents,active) VALUES (?,?,?,?,?)',barberId??1,name,b.minutes,b.cents,+b.active);
     else if(!(await run(db,'UPDATE services SET name=?,minutes=?,cents=?,active=?,barber_id=COALESCE(?,barber_id) WHERE id=?',name,b.minutes,b.cents,+b.active,barberId??null,b.id)).meta.changes)bad('Serviço não encontrado.',404);
+  }else if(path==='/api/admin/combo'){
+    const name=line(b.name,70);
+    if(name.length<2||name.length>70)bad('Informe um nome para o combo com 2 a 70 caracteres.');
+    if(!Array.isArray(b.serviceIds)||b.serviceIds.length<2||b.serviceIds.length>8||
+      b.serviceIds.some(id=>!int(id,1,1e9)))bad('Selecione dois ou mais serviços existentes.');
+    const ids=[...new Set(b.serviceIds)];
+    if(ids.length!==b.serviceIds.length)bad('Selecione serviços diferentes para o combo.');
+    const parts=await rows(db,`SELECT id,name,barber_id,minutes,cents FROM services
+      WHERE active=1 AND id IN (${ids.map(()=>'?').join(',')})`,...ids);
+    if(parts.length!==ids.length)bad('Um dos serviços selecionados não está disponível.',404);
+    const minutes=parts.reduce((sum,p)=>sum+p.minutes,0), total=parts.reduce((sum,p)=>sum+p.cents,0);
+    if(minutes<30||minutes>180||minutes%15!==0)
+      bad('A duração somada precisa ficar entre 30 e 180 minutos, em múltiplos de 15.');
+    if(total>9999999)bad('O preço somado dos serviços é alto demais.');
+    const type=typeof b.discountType==='string'?b.discountType:'', value=b.discountValue;
+    let cents=total;
+    if(type==='percent'){
+      if(typeof value!=='number'||!Number.isFinite(value)||value<0||value>100)bad('Informe um desconto percentual entre 0 e 100.');
+      cents=Math.round(total*(100-value)/100);
+    }else if(type==='cents'){
+      if(!int(value,0,total))bad('Informe um desconto em centavos válido, menor ou igual ao total.');
+      cents=total-value;
+    }else if(type!==''&&type!=='none')bad('Tipo de desconto inválido.');
+    const barberId=b.barberId===undefined||b.barberId===null?parts[0].barber_id:b.barberId;
+    if(!int(barberId,1,1e9)||!(await one(db,'SELECT id FROM barbers WHERE id=?',barberId)))bad('Barbeiro não encontrado.',404);
+    const created=await one(db,`INSERT INTO services(barber_id,name,minutes,cents,active)
+      VALUES (?,?,?,?,1) RETURNING id`,barberId,name,minutes,cents);
+    return json({ok:true,service:{id:Number(created.id),barberId,name,minutes,cents,active:1}},201);
   }else if(path==='/api/admin/hours'){
     if(!Array.isArray(b.hours)||b.hours.length!==7||b.hours.some(h=>!h||typeof h!=='object')||new Set(b.hours.map(h=>h.weekday)).size!==7)bad('Preencha os sete dias.');
     const barberId=b.barberId===undefined?1:b.barberId;
@@ -268,34 +338,68 @@ async function adminAction(db,req,path,env){
       ...updates.flat(),barberId,barberId,now.day,now.day,now.min);
     if(saved.meta.changes!==7)bad('O novo expediente entra em conflito com um corte confirmado. Remarque ou cancele o agendamento antes de salvar.',409);
   }else if(path==='/api/admin/block'){
-    const now=today(),start=b.start,end=b.end,name=line(b.name,70)||'Bloqueio';
+    const now=today(),presetNames=Object.freeze({
+      lunch:'Almoço',almoco:'Almoço',almoço:'Almoço',
+      off:'Folga',folga:'Folga',dayoff:'Folga',
+      block:'Bloqueio',bloqueio:'Bloqueio'
+    }),preset=b.preset,presetKey=typeof preset==='string'?preset.trim().toLowerCase():'';
+    if(preset!==undefined&&preset!==null&&preset!==''){
+      if(typeof preset!=='string'||!has(presetNames,presetKey))bad('Preset de bloqueio inválido.');
+    }
+    const start=b.start,end=b.end;
+    const name=line(b.name,70)||(has(presetNames,presetKey)?presetNames[presetKey]:'Bloqueio');
     if(!int(start,0,1439)||!int(end,start+1,1440)||!upcoming(b.day,start,now)||name.length>70)bad('Informe um período futuro válido.');
-    const barberId=b.barberId===undefined?1:b.barberId;
-    if(!int(barberId,1,1e9)||!(await one(db,'SELECT id FROM barbers WHERE id=? AND active=1',barberId)))bad('Barbeiro não encontrado.',404);
-    await run(db,`INSERT INTO bookings(id,barber_id,code,day,start_min,end_min,kind,service_name,customer,payment,cents,created_at)
-      VALUES (?,?,?,?,?,?,'block',?,'','none',0,?)`,crypto.randomUUID(),barberId,bookingCode(),b.day,start,end,name,Date.now());
+    const all=b.barberId==='all'||b.barberId==='todos'||b.allBarbers===true;
+    let barberIds;
+    if(all){
+      barberIds=(await rows(db,'SELECT id FROM barbers WHERE active=1 ORDER BY id')).map(item=>item.id);
+      if(!barberIds.length)bad('Nenhum barbeiro ativo para bloquear.',400);
+    }else{
+      const barberId=b.barberId===undefined||b.barberId===null||b.barberId===''?1:b.barberId;
+      if(!int(barberId,1,1e9)||!(await one(db,'SELECT id FROM barbers WHERE id=? AND active=1',barberId)))bad('Barbeiro não encontrado.',404);
+      barberIds=[barberId];
+    }
+    const conflicts=await rows(db,`SELECT b.barber_id,b.start_min,b.kind,br.name AS barber_name
+      FROM bookings b JOIN barbers br ON br.id=b.barber_id
+      WHERE b.status='active' AND b.day=? AND b.start_min<? AND b.end_min>? AND b.barber_id IN (${barberIds.map(()=>'?').join(',')})
+      ORDER BY b.barber_id,b.start_min`,b.day,end,start,...barberIds);
+    if(conflicts.length){
+      const c=conflicts[0];
+      bad('Há conflito com '+(c.kind==='block'?'um bloqueio existente':'uma reserva ativa')+' de '+c.barber_name+' às '+clock(c.start_min)+'. Ajuste o horário ou remarque/cancele antes.',409,'slot_conflict');
+    }
+    await db.batch(barberIds.map(id=>stmt(db,`INSERT INTO bookings(id,barber_id,code,day,start_min,end_min,kind,service_name,customer,payment,cents,created_at)
+      VALUES (?,?,?,?,?,?,'block',?,'','none',0,?)`,crypto.randomUUID(),id,bookingCode(),b.day,start,end,name,Date.now())));
   }else if(path==='/api/admin/status'||path==='/api/admin/complete'||path==='/api/admin/no-show'){
     if(typeof b.id!=='string'||!/^[-\da-f]{36}$/.test(b.id))bad('Identificador inválido.');
     const next=path==='/api/admin/status'?b.status:path==='/api/admin/complete'?'completed':'no_show';
     if(!['completed','no_show'].includes(next))bad('Status inválido.');
-    const old=await one(db,"SELECT * FROM bookings WHERE id=? AND status='active'",b.id);
-    if(!old)bad('Item não encontrado ou cancelado.',404);
-    if(old.kind!=='booking')bad('Status inválido para bloqueio.');
-    const q=await run(db,"UPDATE bookings SET status=?,reminder_state=CASE WHEN reminder_state IN ('pending','sending','skipped','failed') THEN 'cancelled' ELSE reminder_state END,reminder_email=NULL,reminder_version=reminder_version+1 WHERE id=? AND status='active'",next,b.id);
-    if(!q.meta.changes)bad('A agenda mudou. Atualize e tente novamente.',409);
+    const old=await one(db,'SELECT id,kind,status FROM bookings WHERE id=?',b.id);
+    if(!old)bad('Reserva não encontrada.',404);
+    if(old.kind!=='booking')bad('Esta ação só se aplica a reservas.',409,'invalid_transition');
+    if(old.status!=='active')bad('Esta reserva já está encerrada e não pode mudar de status.',409,'invalid_transition');
+    const q=await run(db,`UPDATE bookings SET status=?,received=CASE WHEN ?=1 THEN 1 ELSE received END,
+      reminder_state=CASE WHEN reminder_state IN ('pending','sending','skipped','failed') THEN 'cancelled' ELSE reminder_state END,
+      reminder_email=NULL,reminder_at=NULL,reminder_claimed_at=NULL,reminder_version=reminder_version+1
+      WHERE id=? AND status='active' AND kind='booking'`,next,next==='completed'?1:0,b.id);
+    if(!q.meta.changes)bad('A agenda mudou. Atualize e tente novamente.',409,'invalid_transition');
   }else if(['/api/admin/cancel','/api/admin/received','/api/admin/move'].includes(path)){
     if(typeof b.id!=='string'||!/^[-\da-f]{36}$/.test(b.id))bad('Identificador inválido.');
     const old=await one(db,"SELECT * FROM bookings WHERE id=? AND status='active'",b.id);
-    if(!old)bad('Item não encontrado ou cancelado.',404);
+    if(!old){
+      const exists=await one(db,'SELECT id FROM bookings WHERE id=?',b.id);
+      if(!exists)bad('Item não encontrado.',404);
+      bad('Esta reserva já está encerrada e não pode ser alterada.',409,'invalid_transition');
+    }
     let q;
     if(path.endsWith('/cancel')){
       if(old.received)bad('Desmarque o recebimento antes de cancelar.',409);
-      q=await run(db,"UPDATE bookings SET status='cancelled',reminder_state=CASE WHEN reminder_state IN ('pending','sending','skipped','failed') THEN 'cancelled' ELSE reminder_state END,reminder_email=NULL,reminder_version=reminder_version+1 WHERE id=? AND status='active' AND received=0",b.id);
+      q=await run(db,"UPDATE bookings SET status='cancelled',reminder_state=CASE WHEN reminder_state IN ('pending','sending','skipped','failed') THEN 'cancelled' ELSE reminder_state END,reminder_email=NULL,reminder_at=NULL,reminder_claimed_at=NULL,reminder_version=reminder_version+1 WHERE id=? AND status='active' AND received=0",b.id);
     }else if(path.endsWith('/received')){
-      if(typeof b.received!=='boolean'||old.kind!=='booking')bad('Recebimento inválido.');
+      if(typeof b.received!=='boolean')bad('Recebimento inválido.');
+      if(old.kind!=='booking')bad('Bloqueios não têm recebimento.',409,'invalid_transition');
       q=await run(db,"UPDATE bookings SET received=? WHERE id=? AND status='active' AND kind='booking'",+b.received,b.id);
     }else{
-      if(old.kind!=='booking')bad('Para mudar um bloqueio, remova e cadastre novamente.');
+      if(old.kind!=='booking')bad('Para mudar um bloqueio, remova e cadastre novamente.',409,'invalid_transition');
       if(b.version!==undefined && !int(b.version,0,Number.MAX_SAFE_INTEGER))bad('Versão de reserva inválida.');
       if(b.version!==undefined && b.version!==old.reminder_version)
         bad('A reserva mudou em outra sessão. Feche a edição e atualize a agenda.',409);
@@ -315,8 +419,106 @@ async function adminAction(db,req,path,env){
       b.day,b.start,end,due,due,b.id,old.reminder_version,weekday(b.day),b.start,end,end,b.start);
     }
     if(!q.meta.changes)bad('A agenda mudou. Atualize e tente novamente.',409);
+  }else if(path==='/api/admin/whatsapp'||path==='/api/admin/whatsapp-reminder'){
+    if(typeof b.id!=='string'||!/^[-\da-f]{36}$/.test(b.id))bad('Identificador inválido.');
+    const old=await one(db,`SELECT b.*,br.name AS barber_name,s.name AS shop_name
+      FROM bookings b LEFT JOIN barbers br ON br.id=b.barber_id JOIN shop s ON s.id=1 WHERE b.id=?`,b.id);
+    if(!old)bad('Reserva não encontrada.',404);
+    if(old.kind!=='booking')bad('Bloqueios não têm lembrete por WhatsApp.',409,'invalid_transition');
+    if(old.status!=='active')bad('Esta reserva já está encerrada e não recebe lembrete.',409,'invalid_transition');
+    if(!phoneDigits(old.phone))bad('Esta reserva não tem telefone para WhatsApp.',400);
+    const url=whatsAppUrl({phone:old.phone,customer:old.customer,service:old.service_name,barber:old.barber_name,
+      day:old.day,start:old.start_min,code:old.code,shop:old.shop_name});
+    if(!url)bad('Telefone inválido para WhatsApp.',400);
+    return json({ok:true,url,message:decodeURIComponent(url.split('?text=')[1])});
+  }else if(path==='/api/admin/anonymize'){
+    if(b.confirm!==true)bad('Confirme a anonimização para continuar.',400);
+    let targets=[];
+    if(typeof b.id==='string'&&/^[-\da-f]{36}$/.test(b.id)){
+      const row=await one(db,'SELECT * FROM bookings WHERE id=?',b.id);
+      if(!row)bad('Reserva não encontrada.',404);
+      if(row.kind!=='booking')bad('Bloqueios não têm dados de cliente para anonimizar.',409,'invalid_transition');
+      targets=[row];
+    }else if(typeof b.code==='string'){
+      const code=b.code.trim().toUpperCase();
+      if(!bookingCodePattern.test(code))bad('Código de reserva inválido.');
+      const row=await one(db,"SELECT * FROM bookings WHERE code=? AND kind='booking'",code);
+      if(!row)bad('Reserva não encontrada.',404);
+      targets=[row];
+    }else if(typeof b.phone==='string'){
+      const digits=phoneDigits(b.phone);
+      if(digits.length<10||digits.length>15)bad('Informe um telefone válido.');
+      const alt=digits.startsWith('55')&&(digits.length===12||digits.length===13)?digits.slice(2):'55'+digits;
+      targets=await rows(db,"SELECT * FROM bookings WHERE kind='booking' AND (phone=? OR phone=?)",digits,alt);
+      if(!targets.length)bad('Cliente não encontrado.',404);
+    }else bad('Informe a reserva ou o telefone do cliente.',400);
+    const ids=targets.map(item=>item.id);
+    const updates=ids.map(id=>stmt(db,`UPDATE bookings SET customer='Cliente anonimizado',phone='',reminder_email=NULL,
+      reminder_at=CASE WHEN reminder_state IN ('pending','sending','skipped','failed') THEN NULL ELSE reminder_at END,
+      reminder_state=CASE WHEN reminder_state IN ('pending','sending','skipped','failed') THEN 'cancelled' ELSE reminder_state END,
+      reminder_version=reminder_version+1,reminder_claimed_at=NULL WHERE id=? AND kind='booking'`,id));
+    const audit=stmt(db,'INSERT INTO audit_log(at,action,target,details) VALUES (?,?,?,?)',Date.now(),'anonymize',
+      ids.length===1?ids[0]:ids.slice(0,20).join(','),
+      JSON.stringify({count:ids.length,ids,statuses:[...new Set(targets.map(item=>item.status))]}));
+    await db.batch([...updates,audit]);
+    return json({ok:true,anonymized:ids.length});
   }else bad('Ação não encontrada.',404);
   return json({ok:true});
+}
+function parseBarberFilter(url){
+  const raw=url.searchParams.get('barber');
+  if(raw===null||raw===''||raw==='all'||raw==='todos')return null;
+  if(!int(Number(raw),1,1e9))bad('Barbeiro inválido.');
+  return Number(raw);
+}
+async function adminSummary(db,url){
+  const day=url.searchParams.get('day')||today().day;
+  if(!validDay(day))bad('Data inválida.');
+  const barber=parseBarberFilter(url),week=weekRangeOf(day);
+  const [daily,weekly]=await Promise.all([summaryFor(db,day,day,barber),summaryFor(db,week.from,week.to,barber)]);
+  return {day,today:today().day,weekStart:week.from,weekEnd:week.to,barber,daily,weekly};
+}
+function exportRange(url){
+  const fromParam=url.searchParams.get('from'),toParam=url.searchParams.get('to');
+  if(fromParam!==null||toParam!==null){
+    if(!validDay(fromParam)||!validDay(toParam)||fromParam>toParam)bad('Período inválido.');
+    const days=(Date.parse(toParam+'T12:00:00Z')-Date.parse(fromParam+'T12:00:00Z'))/864e5;
+    if(days>366)bad('Período muito longo.');
+    return {from:fromParam,to:toParam};
+  }
+  const day=url.searchParams.get('day')||today().day;
+  if(!validDay(day))bad('Data inválida.');
+  if(url.searchParams.get('view')==='week'){
+    const week=weekRangeOf(day);
+    return {from:week.from,to:week.to};
+  }
+  return {from:day,to:day};
+}
+const statusLabels=Object.freeze({active:'Ativo',cancelled:'Cancelado',completed:'Concluído',no_show:'Não compareceu'});
+async function exportCsv(db,url){
+  const {from,to}=exportRange(url),barber=parseBarberFilter(url);
+  const list=await rows(db,`SELECT b.id,b.barber_id,COALESCE(br.name,'') AS barber_name,b.code,b.day,b.start_min,b.end_min,
+      b.kind,b.service_name,b.customer,b.phone,b.payment,b.cents,b.status,b.received,b.reminder_state
+    FROM bookings b LEFT JOIN barbers br ON br.id=b.barber_id
+    WHERE b.day BETWEEN ? AND ?${barber!==null?' AND b.barber_id=?':''}
+    ORDER BY b.day,b.start_min,b.created_at`,...(barber!==null?[from,to,barber]:[from,to]));
+  const lines=[['Data','Início','Fim','Barbeiro','Tipo','Status','Serviço','Cliente','Telefone','Pagamento','Valor (R$)','Recebido','Código','Lembrete']];
+  for(const b of list){
+    const booking=b.kind==='booking';
+    lines.push([
+      dateLabel(b.day),clock(b.start_min),clock(b.end_min),b.barber_name,
+      booking?'Reserva':'Bloqueio',statusLabels[b.status]||b.status,b.service_name,
+      booking?b.customer:'',booking?b.phone:'',labels[b.payment]||b.payment,moneyText(b.cents),
+      b.received?'Sim':'Não',b.code,booking?(b.reminder_state||'none'):''
+    ]);
+  }
+  const filename='agenda-'+from+(to!==from?'_'+to:'')+'.csv';
+  return new Response(buildCsv(lines),{status:200,headers:{
+    'Content-Type':'text/csv; charset=utf-8',
+    'Content-Disposition':'attachment; filename="'+filename+'"',
+    'Cache-Control':'no-store',
+    'X-Content-Type-Options':'nosniff'
+  }});
 }
 const bookingCodePattern=/^BRB-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const LOOKUP_GENERIC='Reserva não encontrada. Confira o código e o telefone.';
@@ -397,6 +599,8 @@ async function fetchHandler(req,env){
       if(m==='GET'&&path==='/api/admin/session')return json({signedIn:await signedIn(req,env)});
       if(!await signedIn(req,env))bad('Entre no painel para continuar.',401);
       if(m==='GET'&&path==='/api/admin/data')return json(await adminSnapshot(db,url,env));
+      if(m==='GET'&&path==='/api/admin/summary')return json(await adminSummary(db,url));
+      if(m==='GET'&&(path==='/api/admin/export.csv'||path==='/api/admin/csv'))return await exportCsv(db,url);
       if(m==='POST'&&path==='/api/admin/logout')return json({ok:true},200,{'Set-Cookie':cookie(req,'',0,env)});
       if(m==='POST')return await adminAction(db,req,path,env);
     }

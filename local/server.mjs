@@ -7,7 +7,7 @@ import {existsSync,mkdirSync,readFileSync,promises as fs} from 'node:fs';
 import {resolve,dirname,extname,sep} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import worker from '../src/worker.mjs';
-export const migrationFiles=['0001_initial.sql','0002_reminders.sql','0003_barbers.sql'];
+export const migrationFiles=['0001_initial.sql','0002_reminders.sql','0003_barbers.sql','0004_fase3.sql'];
 const root = fileURLToPath(new URL('../public',import.meta.url));
 const types = {'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.mjs':'text/javascript; charset=utf-8'};
 export const demoKey = 'piloto-local-chave-de-teste-2026';
@@ -55,7 +55,7 @@ export function sqliteBinding(file=':memory:'){
   const tables=()=>sql.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(x=>x.name);
   const cols=()=>sql.prepare("PRAGMA table_info(shop)").all().map(x=>x.name);
   const names=tables();
-  const current=names.includes('barbers')?3:cols().includes('reminder_channel')?2:cols().length?1:0;
+  const current=names.includes('audit_log')?4:names.includes('barbers')?3:cols().includes('reminder_channel')?2:cols().length?1:0;
   for(const name of migrationFiles.slice(current)){
     const schema=readFileSync(new URL('../migrations/'+name,import.meta.url),'utf8');
     sql.exec('BEGIN IMMEDIATE');try{sql.exec(schema);sql.exec('COMMIT')}catch(e){sql.exec('ROLLBACK');throw e}

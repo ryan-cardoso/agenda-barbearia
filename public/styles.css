@@ -95,3 +95,15 @@ dialog::backdrop{background:#0e2119a0}
 .status-cancelled{background:var(--badbg);color:var(--bad)}
 .status-completed,.status-no_show{background:#e8e8f4;color:#33335d}
 @media(max-width:510px){.topnav{gap:10px}.summary-sticky{padding:11px 13px;top:0}.summary-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.summary-grid{display:grid;gap:10px;margin-top:10px}
+.summary-card{border:1px solid var(--edge);border-radius:12px;padding:12px;background:var(--soft);min-width:0}
+.summary-card h4{margin:0 0 8px;font-size:.95rem}
+.summary-title{margin:14px 0 0;font-size:1.05rem}
+.summary-grid>.summary-title:first-child{margin-top:0}
+.agenda .agenda-day{background:var(--soft);border-color:transparent;padding:7px 10px;list-style:none}
+.barber-edit{border-top:1px solid var(--edge);padding-top:10px}
+.barber-edit .fields{align-items:end}
+.combo-list{display:grid;gap:8px}
+.combo-list .check{border:1px solid var(--edge);border-radius:10px;padding:9px 11px;background:#fff}
+a.secondary{display:inline-flex}
+@media(max-width:510px){.datebar{align-items:stretch}.datebar>label,.datebar>a,.datebar>button{flex:1 1 auto}}

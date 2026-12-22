@@ -11,13 +11,13 @@ const id='00000000-0000-0000-0000-000000000002';
 // Evita baixar metadados remotos de Request.cf: este ensaio é local.
 const mf=new Miniflare(convertV4MiniflareOptions({cf:false,log:new Log(LogLevel.DEBUG),workers:[{name:'agenda-barbearia',
   modulesRoot:fileURLToPath(new URL('../src/',import.meta.url)),
-  modules:['worker.mjs','time.mjs','reminders.mjs'].map(name=>({type:'ESModule',path:fileURLToPath(new URL('../src/'+name,import.meta.url))})),
+  modules:['worker.mjs','time.mjs','reminders.mjs','reports.mjs'].map(name=>({type:'ESModule',path:fileURLToPath(new URL('../src/'+name,import.meta.url))})),
   compatibilityDate:'2026-12-02',bindings:{ADMIN_KEY:key,...emailCfg},d1Databases:{DB:id},
   assets:{directory:fileURLToPath(new URL('../public',import.meta.url)),binding:'ASSETS',run_worker_first:true,assetConfig:{html_handling:'none'}}
 }]}));
 try{
   const db=await mf.getD1Database('DB');
-  for(const m of ['0001_initial.sql','0002_reminders.sql','0003_barbers.sql']){
+  for(const m of ['0001_initial.sql','0002_reminders.sql','0003_barbers.sql','0004_fase3.sql']){
     const sql=readFileSync(new URL('../migrations/'+m,import.meta.url),'utf8');
     for(const statement of sql.trim().split(/;\s*\n(?=(?:CREATE|INSERT|ALTER|DROP|UPDATE|DELETE|PRAGMA)\b)/i))await db.prepare(statement).run();
   }
