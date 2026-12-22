@@ -34,6 +34,15 @@ try{
   assert.equal((await a.json()).services.length,2);
   let day=addDays(today().day,1); if(weekday(day)===0)day=addDays(day,1);
   const sample={serviceId:1,day,start:600,name:'João Teste',phone:'73000000000',payment:'pix'};
+  // Fase 4: dez clientes simultâneos no mesmo barbeiro e horário produzem 1×201 e 9×409.
+  const raceDay=weekday(addDays(day,1))===0?addDays(day,2):addDays(day,1);
+  const race=await Promise.all(Array.from({length:10},(_,i)=>
+    post('/api/book',{...sample,day:raceDay,name:'Cliente Corrida '+(i+1),phone:'731000000'+String(i).padStart(2,'0')})));
+  assert.deepEqual(race.map(r=>r.status).sort(),[...Array(9).fill(409),201],'a corrida 10x precisa terminar com um único vencedor');
+  const raceWinner=await race.find(r=>r.status===201).json();
+  assert.match(raceWinner.code,/^BRB-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
+  const raceActive=await db.prepare("SELECT COUNT(*) AS n FROM bookings WHERE status='active' AND kind='booking' AND barber_id=1 AND day=?").bind(raceDay).first();
+  assert.equal(raceActive.n,1,'apenas uma reserva ativa no D1 após a corrida 10x');
   const rs=await Promise.all([post('/api/book',sample),post('/api/book',{...sample,start:630})]);
   assert.deepEqual(rs.map(r=>r.status).sort(),[201,409]);
   const winner=await rs.find(r=>r.status===201).json();
@@ -68,5 +77,5 @@ try{
   const now=bookingTime(day,600)-3600_000;
   const rem=await Promise.all([processReminders({DB:db,...emailCfg},{now,send}),processReminders({DB:db,...emailCfg},{now,send})]);
   assert.equal(rem[0].sent+rem[1].sent,1);assert.equal(number,1);
-  console.log('Worker + D1 no Miniflare: migrações, disputa, painel, proteção de expediente, remarcação concorrente, liberação e lembrete único aprovados.');
+  console.log('Worker + D1 no Miniflare: migrações, corrida 10x (1×201 e 9×409), disputa, painel, proteção de expediente, remarcação concorrente, liberação e lembrete único aprovados.');
 }finally{await mf.dispose()}

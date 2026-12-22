@@ -102,7 +102,8 @@ function writeSettings(out,full){
     block.replaceChildren(...blockOptions);
     block.value=[...blockOptions].some(option=>option.value===blockPrev)?blockPrev:'all';
   });
-  if(full)renderSettings(out);
+  // Carga completa revela o painel após o login e limpa o aviso de recarga pendente.
+  if(full){renderSettings(out);loginView(false);needsSettingsRefresh=false}
 }
 function summaryEntry(name,entry){
   const box=node('div','summary-card');

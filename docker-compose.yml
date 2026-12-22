@@ -1,0 +1,21 @@
+# Demo local persistente: os dados ficam no volume agenda-data e sobrevivem a recriações.
+# Copie .env.example para .env e defina ADMIN_KEY antes de usar fora da sua máquina;
+# sem ADMIN_KEY a demo usa a chave fixa de teste (somente para experimentação local).
+services:
+  agenda:
+    build: .
+    container_name: agenda-barbearia
+    ports:
+      - "8787:8787"
+    environment:
+      ADMIN_KEY: ${ADMIN_KEY:-}
+      PORT: "8787"
+      HOST: 0.0.0.0
+      DB_FILE: /data/agenda.sqlite
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+    volumes:
+      - agenda-data:/data
+    restart: unless-stopped
+
+volumes:
+  agenda-data:

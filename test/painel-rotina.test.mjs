@@ -44,6 +44,20 @@ test('salvar lembretes não apaga um rascunho no endereço nem recria o formulá
   assert.match(el('admin-message').textContent,/Preferência de lembretes salva/);
 });
 
+test('login bem-sucedido revela o painel e esconde o formulário de acesso',async t=>{
+  const el=await open(t,async url=>{
+    if(url==='/api/admin/session')return Response.json({signedIn:false});
+    if(url==='/api/admin/login')return Response.json({ok:true});
+    if(url.startsWith('/api/admin/data'))return Response.json(data());
+    assert.fail(url);
+  });
+  assert.equal(el('login').hidden,false,'sem sessão o formulário de acesso aparece');
+  assert.equal(el('dashboard').hidden,true);
+  await el('login-form').events.submit({preventDefault(){},currentTarget:el('login-form'),submitter:{}});
+  assert.equal(el('dashboard').hidden,false,'login bem-sucedido precisa revelar o painel');
+  assert.equal(el('login').hidden,true);
+});
+
 test('dois cliques rápidos avançam dois dias e uma resposta antiga não troca a data novamente',async t=>{
   const targets=[],waiting=[];
   const el=await open(t,async url=>{

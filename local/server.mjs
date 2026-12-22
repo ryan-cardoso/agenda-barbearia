@@ -105,12 +105,13 @@ export function localApp({file=':memory:',key=demoKey,demo=true,config={}}={}){
       if(r.body)Readable.fromWeb(r.body).pipe(out);else out.end();
     }catch(e){if(!out.headersSent) out.writeHead(500);out.end('Falha no servidor local.');console.error(e.message)}
   });
-  return {server,env,listen(port=0){return new Promise(r=>server.listen(port,'127.0.0.1',()=>r('http://127.0.0.1:'+server.address().port)))},
+  return {server,env,listen(port=0,host='127.0.0.1'){return new Promise(r=>server.listen(port,host,()=>r('http://127.0.0.1:'+server.address().port)))},
     close(){return new Promise(r=>{server.close(()=>{DB.sql.close();r()});server.closeAllConnections()})}};
 }
 if(process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   loadEnvFile();
-  const file=fileURLToPath(new URL('./data/demo.sqlite',import.meta.url));
+  // DB_FILE permite guardar o SQLite fora do projeto (ex.: volume /data no Docker).
+  const file=process.env.DB_FILE?.trim()||fileURLToPath(new URL('./data/demo.sqlite',import.meta.url));
   if(!existsSync(dirname(file)))mkdirSync(dirname(file),{recursive:true});
   const pi=process.argv.indexOf('--port');
   const rawKey=typeof process.env.ADMIN_KEY==='string'?process.env.ADMIN_KEY.trim():'';
@@ -122,7 +123,9 @@ if(process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.meta
   const config={};
   for(const k of localConfigKeys)if(process.env[k]!==undefined)config[k]=process.env[k];
   const app=localApp({file,key:envKey||demoKey,demo:!envKey,config});
-  const url=await app.listen(Number(pi>=0?process.argv[pi+1]:process.env.PORT)||8787);
+  // HOST=0.0.0.0 é usado no container; o padrão continua restrito ao loopback.
+  const host=process.env.HOST?.trim()||'127.0.0.1';
+  const url=await app.listen(Number(pi>=0?process.argv[pi+1]:process.env.PORT)||8787,host);
   console.log('Agenda de TESTE: '+url+'\nPainel: '+url+'/painel\n'+
     (envKey?'Chave do painel carregada do .env.':'Chave local: '+demoKey)+
     '\nUse somente dados fictícios; o número WhatsApp da demo não recebe mensagens.');

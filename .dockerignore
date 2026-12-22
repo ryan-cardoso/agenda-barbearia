@@ -1,0 +1,22 @@
+# Mantém a imagem mínima e nunca vaza segredos ou dados locais para o build.
+.git
+.github
+node_modules
+.wrangler
+.dev.vars*
+.env*
+test
+docs
+integrations
+local/data
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite*
+*.md
+*.cmd
+*.bat
+Dockerfile
+docker-compose.yml
+.dockerignore

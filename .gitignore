@@ -1,9 +1,25 @@
+# Dependências e artefatos de ambiente
 node_modules/
 .wrangler/
 .dev.vars*
+
+# Segredos e configuração local (o exemplo pode ser versionado)
 .env
 .env.*
 !.env.example
+
+# Bancos SQLite locais e arquivos temporários do SQLite
 local/data/
 *.db
+*.db-journal
+*.db-wal
+*.db-shm
 *.sqlite*
+*.sqlite3
+
+# Temporários e de sistema
+*.log
+*.tmp
+.tmp/
+.DS_Store
+Thumbs.db

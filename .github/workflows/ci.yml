@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Mínimo privilégio: o workflow apenas lê o repositório (OWASP A03:2025 - injeção).
+permissions:
+  contents: read
+
+concurrency:
+  group: agenda-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+  NO_COLOR: "1"
+
+jobs:
+  testes:
+    name: Testes Node e integração Miniflare/D1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Instalar as dependências fixadas
+        run: npm ci
+      - name: Testes da aplicação (reservas, corrida 10x, segurança e LGPD)
+        id: node
+        run: |
+          set -o pipefail
+          node --test --test-reporter=tap test/*.test.mjs | tee "$RUNNER_TEMP/agenda-node.tap"
+      - name: Integração Worker + D1 no Miniflare
+        id: miniflare
+        run: npm run test:cloudflare
+      # Resultados via env, nunca interpolando expressões do evento no script.
+      - name: Resumo dos testes
+        if: always()
+        env:
+          NODE_TESTS: ${{ steps.node.outcome }}
+          MINIFLARE: ${{ steps.miniflare.outcome }}
+          TAP_FILE: ${{ runner.temp }}/agenda-node.tap
+        run: |
+          {
+            echo '## Agenda de Barbearia · CI'
+            echo "- Testes Node: **$NODE_TESTS** (reservas, corrida 10x, migrações, XSS, CSV, privacidade, auth e transições)."
+            echo "- Integração Worker + D1 no Miniflare: **$MINIFLARE** (emulador local, dados fictícios)."
+            echo '- Não inclui navegador, aparelho real, envio por WhatsApp/e-mail ou publicação.'
+            if [ -f "$TAP_FILE" ]; then
+              echo
+              echo '### Contagem dos testes Node'
+              echo '~~~text'
+              grep -E '^# (tests|suites|pass|fail|cancelled|skipped) ' "$TAP_FILE" || true
+              echo '~~~'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  imagem:
+    name: Build da imagem Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar a imagem
+        run: docker build --tag agenda-barbearia:ci .
+      - name: Smoke test da imagem
+        run: |
+          docker run --detach --name agenda-smoke --publish 8787:8787 agenda-barbearia:ci
+          trap 'docker rm --force agenda-smoke' EXIT
+          ok=''
+          for _ in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8787/api/public > /dev/null; then ok=1; break; fi
+            sleep 1
+          done
+          if [ -z "$ok" ]; then docker logs agenda-smoke; exit 1; fi
+          curl --fail --silent http://127.0.0.1:8787/api/public | grep -q '"barbers"'
+          curl --fail --silent http://127.0.0.1:8787/ | grep -q 'Agenda da Barbearia'
+          docker logs agenda-smoke
