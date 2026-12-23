@@ -38,13 +38,13 @@ try{
   const raceDay=weekday(addDays(day,1))===0?addDays(day,2):addDays(day,1);
   const race=await Promise.all(Array.from({length:10},(_,i)=>
     post('/api/book',{...sample,day:raceDay,name:'Cliente Corrida '+(i+1),phone:'731000000'+String(i).padStart(2,'0')})));
-  assert.deepEqual(race.map(r=>r.status).sort(),[...Array(9).fill(409),201],'a corrida 10x precisa terminar com um único vencedor');
+  assert.deepEqual(race.map(r=>r.status).sort((a,b)=>a-b),[201,...Array(9).fill(409)],'a corrida 10x precisa terminar com um único vencedor');
   const raceWinner=await race.find(r=>r.status===201).json();
   assert.match(raceWinner.code,/^BRB-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/);
   const raceActive=await db.prepare("SELECT COUNT(*) AS n FROM bookings WHERE status='active' AND kind='booking' AND barber_id=1 AND day=?").bind(raceDay).first();
   assert.equal(raceActive.n,1,'apenas uma reserva ativa no D1 após a corrida 10x');
   const rs=await Promise.all([post('/api/book',sample),post('/api/book',{...sample,start:630})]);
-  assert.deepEqual(rs.map(r=>r.status).sort(),[201,409]);
+  assert.deepEqual(rs.map(r=>r.status).sort((a,b)=>a-b),[201,409]);
   const winner=await rs.find(r=>r.status===201).json();
   const ad=await post('/api/admin/login',{key});
   assert.equal(ad.status,200);
@@ -59,7 +59,7 @@ try{
   const oldVersion=state.bookings[0].reminder_version;
   const moves=await Promise.all([780,840].map(start=>post('/api/admin/move',
     {id:winner.id,version:oldVersion,day,start},c)));
-  assert.deepEqual(moves.map(r=>r.status).sort(),[200,409]);
+  assert.deepEqual(moves.map(r=>r.status).sort((a,b)=>a-b),[200,409]);
   const moved=await db.prepare('SELECT start_min,reminder_version FROM bookings WHERE id=?').bind(winner.id).first();
   assert.equal(moved.start_min,[780,840][moves.findIndex(r=>r.status===200)]);
   assert.equal(moved.reminder_version,oldVersion+1);
