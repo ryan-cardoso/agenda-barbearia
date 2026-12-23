@@ -118,7 +118,7 @@ A imagem é mínima (Node 24 + `node:sqlite`, sem dependências npm em runtime),
 docker compose up --build      # http://127.0.0.1:8787
 ```
 
-Para definir a chave do painel fora da sua máquina, copie `.env.example` para `.env` e ajuste `ADMIN_KEY`. O `.dockerignore` impede que segredos, testes, documentação e bancos locais entrem na imagem.
+O container exige `ADMIN_KEY` no `.env` (copie de `.env.example` e defina uma chave forte com 24+ caracteres): como ele escuta em `0.0.0.0`, sem chave própria o servidor recusa subir, evitando expor a chave demo pública na rede. Para demo apenas em `127.0.0.1`, rode `node local/server.mjs` direto. O `.dockerignore` impede que segredos, testes, documentação e bancos locais entrem na imagem.
 
 ## Integração contínua (CI)
 

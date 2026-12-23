@@ -1,6 +1,8 @@
 # Demo local persistente: os dados ficam no volume agenda-data e sobrevivem a recriações.
-# Copie .env.example para .env e defina ADMIN_KEY antes de usar fora da sua máquina;
-# sem ADMIN_KEY a demo usa a chave fixa de teste (somente para experimentação local).
+# O container escuta em 0.0.0.0 (necessário para o mapeamento de porta), por isso
+# ADMIN_KEY no .env é OBRIGATÓRIA: sem chave própria (24+ caracteres) o servidor
+# recusa subir, evitando expor a chave demo pública na rede (MED-01).
+# Para demo só em loopback sem chave, use `node local/server.mjs` diretamente.
 services:
   agenda:
     build: .

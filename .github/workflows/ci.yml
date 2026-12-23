@@ -76,7 +76,8 @@ jobs:
         run: docker build --tag agenda-barbearia:ci .
       - name: Smoke test da imagem
         run: |
-          docker run --detach --name agenda-smoke --publish 8787:8787 agenda-barbearia:ci
+          # ADMIN_KEY sintética: o servidor recusa HOST=0.0.0.0 sem chave própria.
+          docker run --detach --name agenda-smoke --publish 8787:8787 -e ADMIN_KEY=chave-sintetica-apenas-para-smoke-ci agenda-barbearia:ci
           trap 'docker rm --force agenda-smoke' EXIT
           ok=''
           for _ in $(seq 1 30); do

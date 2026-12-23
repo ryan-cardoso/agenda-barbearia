@@ -125,6 +125,15 @@ if(process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.meta
   const app=localApp({file,key:envKey||demoKey,demo:!envKey,config});
   // HOST=0.0.0.0 é usado no container; o padrão continua restrito ao loopback.
   const host=process.env.HOST?.trim()||'127.0.0.1';
+  // Segurança (MED-01): expor fora do loopback exige chave própria. Sem ADMIN_KEY
+  // válida a demo usaria a chave pública fixa em todas as interfaces da máquina
+  // (ex.: VPS com docker compose), abrindo o painel a qualquer um na rede.
+  const loopbackHosts=['127.0.0.1','localhost','[::1]','::1'];
+  if(!loopbackHosts.includes(host.toLowerCase())&&!envKey){
+    console.error('Servidor recusado: HOST="'+host+'" não é loopback e não há ADMIN_KEY válida.\n'+
+      'Defina ADMIN_KEY no .env (24+ caracteres, única e diferente da chave demo) ou use HOST=127.0.0.1 para a demo local.');
+    process.exit(1);
+  }
   const url=await app.listen(Number(pi>=0?process.argv[pi+1]:process.env.PORT)||8787,host);
   console.log('Agenda de TESTE: '+url+'\nPainel: '+url+'/painel\n'+
     (envKey?'Chave do painel carregada do .env.':'Chave local: '+demoKey)+
