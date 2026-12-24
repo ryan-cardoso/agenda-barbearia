@@ -1,11 +1,17 @@
 # Agenda de Barbearia
 
-Piloto de agenda web para uma barbearia e um barbeiro. Feito com **JavaScript, HTML e CSS** puros — sem framework no navegador. O mesmo núcleo de reserva roda em dois ambientes equivalentes: um **Worker Cloudflare com D1** em produção e um servidor **Node.js 24 + SQLite** para desenvolvimento local e demonstração.
+[![CI](https://github.com/ryan-cardoso/agenda-barbearia/actions/workflows/ci.yml/badge.svg)](https://github.com/ryan-cardoso/agenda-barbearia/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-> **Fase 4 · status:** suíte completa com **1.080 testes automatizados** (0 falhas), incluindo a **corrida de concorrência 10×** no mesmo horário, empacotamento **Docker**, **CI com o mínimo de privilégio** e este guia com screenshots reais.
+Sistema de agendamento web para barbearias (**com suporte a múltiplos barbeiros**) desenvolvido com **JavaScript, HTML e CSS** puros — sem dependência de frameworks no navegador. O mesmo núcleo de agendamento e regras de negócio executa em dois ambientes equivalentes: **Cloudflare Worker com D1** em produção e um servidor **Node.js 24 + `node:sqlite`** para desenvolvimento local e contêineres Docker.
+
+> **Destaques técnicos:** suíte com **1.080 testes automatizados** (0 falhas), validação de corrida de concorrência **10×** no mesmo horário (Node e Miniflare/D1), auditoria de segurança **OWASP Top 10:2025** ([`RELATORIO-SEGURANCA.md`](RELATORIO-SEGURANCA.md) — **risco global BAIXO**), empacotamento **Docker** e este guia com capturas reais de tela.
+
+---
 
 ## Índice
 
+- [Funcionalidades](#funcionalidades)
 - [Testes: 1.080 automatizados](#testes-1080-automatizados)
 - [A corrida de concorrência 10×](#a-corrida-de-concorrência-10)
 - [Screenshots](#screenshots)
@@ -13,21 +19,44 @@ Piloto de agenda web para uma barbearia e um barbeiro. Feito com **JavaScript, H
 - [Subir com Docker](#subir-com-docker)
 - [Integração contínua (CI)](#integração-contínua-ci)
 - [Segurança e LGPD](#segurança-e-lgpd)
+- [Auditoria de Segurança (Red Team)](#auditoria-de-segurança-red-team)
+
+---
+
+## Funcionalidades
+
+### Para o Cliente (Mobile-First)
+- **Agendamento guiado e sem atrito:** fluxo estruturado em etapas (Serviço/Combo → Barbeiro → Data e Horário livre → Nome e Telefone → Confirmação).
+- **Tratamento de conflito amigável:** caso dois clientes disputem o mesmo horário simultaneamente, quem perde recebe aviso claro (`409 Conflict`), mantém seus dados preenchidos e tem horários livres próximos destacados imediatamente.
+- **Confirmação e WhatsApp (`wa.me/`):** código de reserva exclusivo de alta entropia (formato `BRB-XXXX-XXXX`), download de arquivo de calendário `.ics` e botão direto para confirmar ou tirar dúvidas pelo WhatsApp sem custo com APIs pagas.
+- **Minha Reserva (`/minha-reserva`):** página pública onde o próprio cliente consulta ou cancela o atendimento usando código e telefone, com proteção estrita contra enumeração de dados de terceiros.
+
+### Para o Barbeiro e Administração (`/painel`)
+- **Gestão de equipe:** cadastro, renomeação e desativação de múltiplos barbeiros preservando o histórico de atendimentos antigos.
+- **Agenda diária e semanal:** visualização clara de compromissos com filtros por profissional e por data.
+- **Máquina de estados estrita:** transições de ciclo de vida (`Agendado`, `Confirmado`, `Concluído`, `Não Compareceu`, `Cancelado`), onde estados terminais não retrocedem e transições inválidas são rejeitadas com `409`.
+- **Bloqueios de expediente:** presets rápidos de `Almoço`, `Folga` e `Bloqueio Geral`, aplicáveis para um profissional específico ou para toda a equipe.
+- **Assistente de combos:** criação de pacotes no catálogo somando automaticamente durações e valores de múltiplos serviços, com opção de desconto percentual ou fixo.
+- **Painel financeiro e ocupação:** apuração de faturamento realizado, previsão de faturamento futuro, serviços mais demandados e taxa de ocupação real da grade de trabalho.
+- **Exportação CSV protegida:** download da agenda em formato compatível com Excel do Brasil (BOM UTF-8 e delimitador `;`) com blindagem ativa contra *CSV Formula Injection*.
+- **Conformidade LGPD:** rotina administrativa com confirmação explícita para anonimizar dados de contato de clientes antigos, preservando a integridade das métricas financeiras.
+
+---
 
 ## Testes: 1.080 automatizados
 
-A suíte usa o encadeador de testes nativo do Node (`node --test`) e não depende de nenhum pacote npm em tempo de teste. Cobertura, da reserva ao painel:
+A suíte utiliza o executor nativo do Node (`node --test`) e não depende de pacotes npm externos em tempo de execução de teste:
 
 | Bloco | O que valida |
-| --- | --- |
-| Reservas | fluxo do cliente, conflito de horário, remarcação, cancelamento, conclusão e *no-show*. |
-| Corrida 10× | dez pedidos simultâneos no mesmo barbeiro/horário produzem **1×201** e **9×409**. |
-| Migrações | a cadeia `0001→0002→0003→0004` é idempotente e preserva dados legados. |
-| Segurança | XSS tratado como texto, injeção de fórmula em CSV neutralizada, privacidade sem vazar PII, auth *fail-closed* e transições inválidas em `409`. |
-| Painel e lembretes | login que revela o painel, preferências de lembrete, opt-in de consentimento e envio único sob concorrência. |
-| Recuperação | reconexão, rascunhos preservados e reprodução de preços após recusa. |
+|---|---|
+| **Reservas** | Fluxo do cliente, conflito de horário, remarcação, cancelamento, conclusão e *no-show*. |
+| **Corrida 10×** | Dez pedidos concorrentes no mesmo barbeiro e horário produzem **1×201** e **9×409**. |
+| **Migrações** | A cadeia `0001 → 0002 → 0003 → 0004` é idempotente e preserva dados legados. |
+| **Segurança** | XSS tratado como texto, injeção de fórmula em CSV neutralizada, privacidade sem vazar PII, auth *fail-closed* e transições inválidas em `409`. |
+| **Painel e lembretes** | Autenticação, preferências de lembrete, opt-in de consentimento e envio atômico sob concorrência. |
+| **Recuperação** | Reconexão de rede, rascunhos preservados e integridade de preços após recusa. |
 
-Resultado real da última execução (`node --test test/*.test.mjs`):
+Resultado real da suíte completa (`node --test test/*.test.mjs`):
 
 ```text
 tests      1080
@@ -38,7 +67,7 @@ cancelled  0
 skipped    0
 ```
 
-Para rodar:
+Comandos de execução:
 
 ```bash
 npm ci
@@ -46,9 +75,15 @@ npm test                 # 1.080 testes da aplicação (Node 24 + SQLite)
 npm run test:cloudflare  # Worker + D1 no emulador Miniflare
 ```
 
+---
+
 ## A corrida de concorrência 10×
 
-O teste mais importante da Fase 4 garante que **duas pessoas não conseguem reservar o mesmo horário**, mesmo quando dez pedidos chegam ao mesmo tempo. A trava é o índice `UNIQUE (barber_id, day, start_min)` no banco: o primeiro pedido a gravar vence, os outros nove são rejeitados sem gravar nada.
+O teste garante que **duas pessoas não conseguem reservar horários conflitantes com o mesmo profissional**, mesmo quando dez pedidos chegam exatamente no mesmo milissegundo e com serviços de durações diferentes.
+
+A consistência é garantida por uma estratégia em duas camadas:
+1. **Verificação transacional atômica:** escrita condicional (`INSERT ... SELECT`) e locks imediatos (`BEGIN IMMEDIATE` no runtime local Node).
+2. **Garantia por triggers de intervalo no banco:** triggers SQLite por `barber_id` que rejeitam qualquer interseção temporal de horários ativos.
 
 ```mermaid
 flowchart TD
@@ -62,18 +97,20 @@ flowchart TD
     R8[Pedido 8] --> Slot
     R9[Pedido 9] --> Slot
     R10[Pedido 10] --> Slot
-    Slot{{"10 pedidos simultâneos:<br/>mesmo barbeiro e mesmo horário"}} --> Lock{"Trava UNIQUE no SQLite<br/>barber_id + day + start_min"}
-    Lock -->|"1 pedido vence"| OK["HTTP 201<br/>código BRB-XXXX-XXXX"]
-    Lock -->|"9 pedidos perdem"| CF["HTTP 409<br/>código slot_conflict"]
-    OK --> DB[("1 reserva ativa no banco;<br/>as 9 perdidas não gravam nada")]
+    Slot{{"10 pedidos simultâneos:<br/>mesmo barbeiro e horário sobreposto"}} --> Lock{"Escrita condicional +<br/>triggers de sobreposição por barbeiro"}
+    Lock -->|"1 pedido grava"| OK["HTTP 201<br/>código BRB-XXXX-XXXX"]
+    Lock -->|"9 pedidos colidem"| CF["HTTP 409<br/>código slot_conflict"]
+    OK --> DB[("1 reserva gravada no banco;<br/>as 9 colidentes são descartadas")]
     CF -.-> DB
 ```
 
-O teste afirma, no banco e na grade pública: exatamente **um** `201`, **nove** `409` com código `slot_conflict`, **uma** reserva ativa para o dia e horário, e o horário vencedor **some** da grade `/api/slots` enquanto o vizinho continua livre. O mesmo cenário é repetido contra o D1 no Miniflare (`test/cloudflare-check.mjs`).
+O teste confirma no banco e na API: exatamente **um** `201`, **nove** `409` com código `slot_conflict`, apenas **uma** reserva ativa para o intervalo, e a retirada imediata do horário ocupado na rota pública `/api/slots`. O mesmo comportamento é validado contra o banco Cloudflare D1 usando o Miniflare (`test/cloudflare-check.mjs`).
+
+---
 
 ## Screenshots
 
-Quatro telas reais da demo rodando localmente (dados fictícios):
+Capturas da aplicação em execução com dados demonstrativos fictícios:
 
 **1. Cliente — agenda no desktop**
 
@@ -87,56 +124,70 @@ Quatro telas reais da demo rodando localmente (dados fictícios):
 
 ![Minha reserva](docs/screenshots/03_minha_reserva.png)
 
-**4. Painel do barbeiro — reservas do dia**
+**4. Painel do barbeiro — visão da agenda e gestão**
 
 ![Painel do barbeiro](docs/screenshots/04_painel_barbeiro.png)
 
+---
+
 ## Rodar localmente
 
-Jeito mais simples no Windows (dá dois cliques em **`iniciar.bat`** — ele encontra o Node, sobe o servidor e abre o navegador):
+No Windows, execute o arquivo de lote **`iniciar.bat`** (ele localiza o runtime Node, inicializa a aplicação e abre o navegador automaticamente):
 
 ```text
-Cliente  : http://127.0.0.1:8787/
-Minha    : http://127.0.0.1:8787/minha-reserva
-Painel   : http://127.0.0.1:8787/painel
+Cliente     : http://127.0.0.1:8787/
+Minha       : http://127.0.0.1:8787/minha-reserva
+Painel Adm  : http://127.0.0.1:8787/painel
 ```
 
-Pelo terminal, em qualquer sistema:
+Pelo terminal:
 
 ```bash
 npm ci
 npm run dev        # ou: node local/server.mjs
 ```
 
-Sem `ADMIN_KEY` no `.env`, a demo usa a chave fixa de teste `piloto-local-chave-de-teste-2026`. **Use apenas dados fictícios.**
+Em ambiente local sem `ADMIN_KEY` definida no `.env`, o servidor opera em modo demonstrativo com a chave `piloto-local-chave-de-teste-2026`. Utilize exclusivamente dados fictícios em testes locais.
+
+---
 
 ## Subir com Docker
 
-A imagem é mínima (Node 24 + `node:sqlite`, sem dependências npm em runtime), roda com **usuário sem privilégio** e guarda o SQLite em um **volume persistente**:
+A imagem Docker utiliza base limpa (Node 24 + `node:sqlite`), executa com **usuário sem privilégios de root** e persiste o banco SQLite em um volume isolado:
 
 ```bash
 docker compose up --build      # http://127.0.0.1:8787
 ```
 
-O container exige `ADMIN_KEY` no `.env` (copie de `.env.example` e defina uma chave forte com 24+ caracteres): como ele escuta em `0.0.0.0`, sem chave própria o servidor recusa subir, evitando expor a chave demo pública na rede. Para demo apenas em `127.0.0.1`, rode `node local/server.mjs` direto. O `.dockerignore` impede que segredos, testes, documentação e bancos locais entrem na imagem.
-
-## Integração contínua (CI)
-
-O workflow **`.github/workflows/ci.yml`** roda em push/PR na `main` e sob demanda, com **`permissions: contents: read`** (mínimo privilégio) e duas tarefas:
-
-- **Testes Node e integração Miniflare/D1** — `npm ci`, os 1.080 testes e o Worker+D1 no emulador, publicando a contagem no resumo da execução.
-- **Build da imagem Docker** — compila a imagem e faz um *smoke test* na rota `/api/public`.
-
-O workflow **não publica** a agenda, **não precisa de segredos** e não envia WhatsApp ou e-mail a destinatários reais.
-
-## Segurança e LGPD
-
-- **Auth *fail-closed*:** toda a área administrativa devolve `401` sem sessão válida; sessão expirada com assinatura HMAC válida ainda é recusada.
-- **XSS:** payloads em nome de cliente, serviço e motivo de bloqueio são sempre tratados como texto; nenhum arquivo de interface usa `innerHTML`/`eval`.
-- **CSV:** campos que começariam com fórmula (`=`, `+`, `-`, `@`) são neutralizados com aspa de proteção.
-- **Privacidade:** a grade pública e o *lookup* nunca vazam dados de terceiros; erros de consulta são indistinguíveis (anti-enumeração).
-- **Dados:** o banco local fica em `local/data/` (ignorado pelo git); no Docker, em um volume. Migrações idempotentes preservam o histórico.
+O contêiner exige a definição de uma `ADMIN_KEY` forte (24+ caracteres) no arquivo `.env`: ao vincular na interface `0.0.0.0`, o servidor recusa a inicialização caso a chave padrão de demonstração esteja ativa, prevenindo a exposição involuntária do painel administrativo. O arquivo `.dockerignore` impede que arquivos locais de banco, testes e documentação interna entrem na imagem.
 
 ---
 
-Veja [o guia do piloto](LEIA-ME.md) para experimentar localmente e [a verificação anterior](VERIFICACAO.md) para entender a diferença entre teste automatizado, navegador e operação real.
+## Integração contínua (CI)
+
+O fluxo de automação em **`.github/workflows/ci.yml`** é executado em `push` e `pull_request` na branch `main`:
+- **Privilégios mínimos:** opera estritamente com `permissions: contents: read`.
+- **Validação de testes:** executa `npm ci`, a suíte com os 1.080 testes da aplicação e o emulador Miniflare para Cloudflare Worker/D1.
+- **Validação de imagem:** constrói o contêiner Docker e realiza teste de integridade (*smoke test*) na rota `/api/public`.
+
+---
+
+## Segurança e LGPD
+
+- **Autenticação *fail-closed*:** todas as rotas administrativas exigem cookie de sessão assinado com HMAC. Sessões expiradas ou inválidas são sumariamente rejeitadas com `401`.
+- **Proteção contra XSS:** nomes de clientes, serviços e anotações são renderizados via nós de texto do DOM (`textContent`); a interface não utiliza `innerHTML`, `document.write` nem `eval`.
+- **Proteção contra CSV Formula Injection:** na exportação de relatórios, qualquer célula iniciada pelos caracteres `=`, `+`, `-`, `@`, `\t` ou `\r` recebe o prefixo `'` (apóstrofo), prevenindo execução arbitrária de fórmulas no Microsoft Excel e similares.
+- **Proteção contra enumeração (LGPD):** a busca em `/minha-reserva` exige a combinação de código e telefone correspondente, retornando respostas de erro opacas e padronizadas para consultas incorretas.
+- **Isolamento de dados locais:** o arquivo de banco SQLite local é armazenado no diretório `local/data/` (ignorado pelo git).
+
+---
+
+## Auditoria de Segurança (Red Team)
+
+O projeto foi submetido a uma auditoria estática e dinâmica estruturada segundo o **OWASP Top 10:2025**. O relatório completo com metodologia, evidências de requisição e resultado dos testes está documentado em:
+
+📄 **[`RELATORIO-SEGURANCA.md`](RELATORIO-SEGURANCA.md)**
+
+- **Resultado geral:** 0 vulnerabilidades críticas, 0 altas, 1 média (**corrigida e retestada**), 3 baixas e 10 notas informativas de boas práticas.
+- **Classificação de risco residual:** **BAIXO**.
+- **Apontamento remediado (MED-01):** implementação de bloqueio no servidor para impedir escuta em interfaces de rede públicas (`0.0.0.0`) quando configurado com a credencial padrão de teste.
